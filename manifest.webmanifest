@@ -1,7 +1,11 @@
 {
+  "id": "./",
   "name": "Magic Mirror Numbers",
   "short_name": "Magic Mirror",
   "description": "A private touch game: copy blocks at the magic mirror, then merge and split them all the way up to 100.",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["games", "education"],
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",
