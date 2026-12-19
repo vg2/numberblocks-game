@@ -70,6 +70,7 @@ const selectionBar = $('selectionBar');
 const btnSplit = $('btnSplit');
 const splitLabel = $('splitLabel');
 
+const btnInstall = $('btnInstall');
 const btnFit = $('btnFit');
 const btnSettings = $('btnSettings');
 const btnReset = $('btnReset');
@@ -189,6 +190,7 @@ let pendingHundredDialog = false;
 let toastTimer = null;
 let toastVisible = false;
 let wakeLock = null;
+let deferredInstallPrompt = null;
 
 /* ------------------------------------------------------------------ */
 /* Small UI helpers                                                    */
@@ -1580,6 +1582,52 @@ function bindUI() {
   });
 }
 
+function isStandaloneDisplay() {
+  return window.matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches
+    || window.navigator.standalone === true;
+}
+
+function isIOSDevice() {
+  return /iphone|ipad|ipod/i.test(window.navigator.userAgent)
+    || (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
+}
+
+function bindInstallPrompt() {
+  if (isStandaloneDisplay()) return;
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    btnInstall.hidden = false;
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    btnInstall.hidden = true;
+    showToast('Magic Mirror is installed. Open it any time from your home screen.', 4200);
+  });
+
+  // iOS never fires beforeinstallprompt, so show the button with Share sheet guidance.
+  if (isIOSDevice()) btnInstall.hidden = false;
+
+  btnInstall.addEventListener('click', async () => {
+    lastInteractionAt = performance.now();
+    if (deferredInstallPrompt) {
+      const promptEvent = deferredInstallPrompt;
+      deferredInstallPrompt = null;
+      btnInstall.hidden = true;
+      promptEvent.prompt();
+      await promptEvent.userChoice.catch(() => null);
+      return;
+    }
+    if (isIOSDevice()) {
+      showToast('To install: tap the Share button, then choose Add to Home Screen.', 5200);
+    } else {
+      btnInstall.hidden = true;
+    }
+  });
+}
+
 function registerServiceWorker() {
   const params = new URLSearchParams(window.location.search);
   if (DEBUG || params.has('nosw')) return;
@@ -1704,6 +1752,7 @@ function start() {
   bindUI();
   installDebugApi();
   registerServiceWorker();
+  bindInstallPrompt();
 
   if (!seenHelp) {
     showHelp(true);

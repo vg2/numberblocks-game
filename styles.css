@@ -201,6 +201,10 @@ button {
   transition: transform 0.13s ease, background 0.13s ease, box-shadow 0.13s ease;
 }
 
+.icon-btn[hidden] {
+  display: none;
+}
+
 .icon-btn svg {
   width: 25px;
   height: 25px;

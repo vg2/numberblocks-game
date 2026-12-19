@@ -3,7 +3,7 @@
  * picked up whenever the tablet is online, and fall back to the cache when
  * there is no connection.
  */
-const CACHE_NAME = 'magic-mirror-v3';
+const CACHE_NAME = 'magic-mirror-v4';
 const ASSETS = [
   './',
   './index.html',
