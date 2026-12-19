@@ -1,0 +1,11 @@
+{
+  "name": "magic-mirror-numbers",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A private, offline-friendly touch game: copy Numberblocks at a magic mirror, merge and split them up to 100.",
+  "scripts": {
+    "test": "node --test",
+    "start": "python3 serve.py"
+  }
+}

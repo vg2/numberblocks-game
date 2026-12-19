@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#f6efdf">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="description" content="A private touch game of copying, merging and splitting Numberblocks up to 100.">
+  <title>Magic Mirror Numbers</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="i-star" viewBox="0 0 24 24">
+      <path d="M12 2.6l2.7 5.8 6.3.8-4.6 4.3 1.2 6.2L12 16.7l-5.6 3 1.2-6.2L3 9.2l6.3-.8L12 2.6z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24">
+      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24">
+      <path d="M4 6h9M18.5 6H20M4 12h2M10.5 12H20M4 18h6M15.5 18H20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="15.7" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="2.2"/>
+      <circle cx="8.2" cy="12" r="2.2" fill="none" stroke="currentColor" stroke-width="2.2"/>
+      <circle cx="12.7" cy="18" r="2.2" fill="none" stroke="currentColor" stroke-width="2.2"/>
+    </symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24">
+      <path d="M4.5 4.5V10h5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M5.4 15.2a7.6 7.6 0 1 0 .8-7.6L4.5 10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-scissors" viewBox="0 0 24 24">
+      <circle cx="6" cy="7" r="2.7" fill="none" stroke="currentColor" stroke-width="2.1"/>
+      <circle cx="6" cy="17" r="2.7" fill="none" stroke="currentColor" stroke-width="2.1"/>
+      <path d="M8.3 8.6L20 17M8.3 15.4L20 7" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+
+  <canvas id="stage" aria-label="Magic mirror play mat. Drag blocks with one finger; pinch or drag the background to look around."></canvas>
+
+  <header id="hud" class="hud">
+    <div class="brand" aria-label="Magic Mirror Numbers">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-star"/></svg></span>
+      <span class="brand-name">Magic Mirror</span>
+    </div>
+
+    <div id="budget" class="budget" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="1" aria-label="Blocks on the mat: 1 of 100">
+      <span class="budget-label">On the mat</span>
+      <div class="budget-track" aria-hidden="true"><div id="budgetFill" class="budget-fill"></div></div>
+      <span id="budgetText" class="budget-value">1 / 100</span>
+    </div>
+
+    <div class="hud-actions">
+      <button id="btnFit" class="icon-btn" type="button" aria-label="Fit everything on screen" title="Fit view">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-fit"/></svg>
+      </button>
+      <button id="btnSettings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"/></svg>
+      </button>
+      <button id="btnReset" class="icon-btn icon-btn-warm" type="button" aria-label="Start again from One" title="Start again">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-reset"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="selectionBar" class="selection-bar" aria-hidden="true">
+    <button id="btnSplit" class="split-btn" type="button" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-scissors"/></svg>
+      <span id="splitLabel">Split</span>
+    </button>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="helpDialog" class="sheet help-sheet" aria-labelledby="helpTitle">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <span class="kicker">How to play</span>
+        <h2 id="helpTitle">Magic Mirror</h2>
+        <p class="lead">Copy blocks at the mirror, join them together, and see how big you can build. Can you make 100?</p>
+      </div>
+
+      <ol class="steps">
+        <li>
+          <span class="step-visual" aria-hidden="true">
+            <span class="tile tile-one">1</span><span class="op">→</span><span class="tile tile-one">1</span><span class="tile tile-one">1</span>
+          </span>
+          <div>
+            <strong>Copy at the mirror</strong>
+            <p>Drag a block onto the mirror and let go. Two of that number pop out.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-visual" aria-hidden="true">
+            <span class="tile tile-two">2</span><span class="op">+</span><span class="tile tile-one">1</span><span class="op">→</span><span class="tile tile-three">3</span>
+          </span>
+          <div>
+            <strong>Merge blocks</strong>
+            <p>Drop one block on top of another to add them together.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-visual" aria-hidden="true">
+            <span class="tile tile-eight">8</span><span class="op">→</span><span class="tile tile-seven">7</span><span class="op">+</span><span class="tile tile-one">1</span>
+          </span>
+          <div>
+            <strong>Take blocks apart</strong>
+            <p>Tap a block, then tap <b>Split</b> to halve it. Or double-tap any block to knock one block off.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-visual" aria-hidden="true">
+            <span class="tile tile-budget">100</span>
+          </span>
+          <div>
+            <strong>Fill the mat</strong>
+            <p>The mat holds 100 blocks in total. When it is full you can merge everything into One Hundred.</p>
+          </div>
+        </li>
+      </ol>
+
+      <p class="fineprint">Nothing can go wrong here — there is no timer and no losing. <b>Start again</b> always returns the mat to a single One. Grown-ups can change voices, sounds and numberlings in Settings.</p>
+
+      <div class="sheet-actions">
+        <button id="btnHelpClose" class="btn primary" type="button">Let's play</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="settingsDialog" class="sheet settings-sheet" aria-labelledby="settingsTitle">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <span class="kicker">For grown-ups</span>
+        <h2 id="settingsTitle">Settings</h2>
+      </div>
+
+      <div class="setting-list">
+        <label class="setting" for="optVoice">
+          <span><strong>Character voices</strong><small>Synthesised voices say number names aloud.</small></span>
+          <input id="optVoice" class="switch" type="checkbox" checked>
+        </label>
+        <label class="setting" for="optSfx">
+          <span><strong>Sound effects</strong><small>Pops, sparkles and celebrations.</small></span>
+          <input id="optSfx" class="switch" type="checkbox" checked>
+        </label>
+        <label class="setting" for="optNumerals">
+          <span><strong>Numberlings</strong><small>Show a black number hovering above every block.</small></span>
+          <input id="optNumerals" class="switch" type="checkbox" checked>
+        </label>
+        <label class="setting" for="optMotion">
+          <span><strong>Reduce motion</strong><small>Shorter camera moves and calmer effects.</small></span>
+          <input id="optMotion" class="switch" type="checkbox">
+        </label>
+      </div>
+
+      <p id="recordText" class="record">Biggest block so far: <b>One</b></p>
+
+      <div class="sheet-actions">
+        <button id="btnHowTo" class="btn ghost" type="button">How to play</button>
+        <button id="btnSettingsClose" class="btn primary" type="button">Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="resetDialog" class="sheet compact" aria-labelledby="resetTitle">
+    <div class="sheet-inner">
+      <span class="kicker">Start over</span>
+      <h2 id="resetTitle">Start again from One?</h2>
+      <p class="lead">Everything on the mat will go back to a single One. Nothing else changes.</p>
+      <div class="sheet-actions">
+        <button id="btnResetCancel" class="btn ghost" type="button">Keep playing</button>
+        <button id="btnResetConfirm" class="btn warm" type="button">Start again</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="hundredDialog" class="sheet compact celebrate" aria-labelledby="hundredTitle">
+    <div class="sheet-inner">
+      <div class="hundred-badge" aria-hidden="true">100</div>
+      <span class="kicker">Amazing!</span>
+      <h2 id="hundredTitle">You made One Hundred!</h2>
+      <p class="lead">The biggest block of all. You filled the whole mat and joined every piece together.</p>
+      <div class="sheet-actions centered">
+        <button id="btnHundredPlay" class="btn ghost" type="button">Play with 100</button>
+        <button id="btnHundredReset" class="btn primary" type="button">Start again</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
