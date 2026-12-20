@@ -18,6 +18,10 @@
     <symbol id="i-install" viewBox="0 0 24 24">
       <path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
+    <symbol id="i-update" viewBox="0 0 24 24">
+      <path d="M19.5 12a7.5 7.5 0 0 1-12.8 5.3M4.5 12a7.5 7.5 0 0 1 12.8-5.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M17.6 3.4v3.6H14M6.4 20.6V17H10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
     <symbol id="i-star" viewBox="0 0 24 24">
       <path d="M12 2.6l2.7 5.8 6.3.8-4.6 4.3 1.2 6.2L12 16.7l-5.6 3 1.2-6.2L3 9.2l6.3-.8L12 2.6z" fill="currentColor"/>
     </symbol>
@@ -53,6 +57,9 @@
     </div>
 
     <div class="hud-actions">
+      <button id="btnUpdate" class="icon-btn icon-btn-update" type="button" aria-label="Check for updates" title="Check for updates" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-update"/></svg>
+      </button>
       <button id="btnInstall" class="icon-btn" type="button" aria-label="Install app" title="Install app" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-install"/></svg>
       </button>

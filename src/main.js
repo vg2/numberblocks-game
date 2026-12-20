@@ -51,6 +51,7 @@ import {
   stopVoice,
 } from './voice.js';
 import { numberWord } from './number-words.js';
+import { createUpdateManager } from './updates.js';
 
 /* ------------------------------------------------------------------ */
 /* DOM references                                                      */
@@ -69,6 +70,7 @@ const selectionBar = $('selectionBar');
 const btnSplit = $('btnSplit');
 const splitLabel = $('splitLabel');
 
+const btnUpdate = $('btnUpdate');
 const btnInstall = $('btnInstall');
 const btnSettings = $('btnSettings');
 const btnReset = $('btnReset');
@@ -91,6 +93,14 @@ const optSfx = $('optSfx');
 const optNumerals = $('optNumerals');
 const optMotion = $('optMotion');
 const recordText = $('recordText');
+
+// Update checks for the installed PWA: shows an update button in place of the
+// install button once the app runs standalone, or whenever an update is ready.
+const updates = createUpdateManager({
+  button: btnUpdate,
+  notify: (message, duration) => showToast(message, duration),
+  isInstalled: isStandaloneDisplay,
+});
 
 /* ------------------------------------------------------------------ */
 /* Saved profile and runtime state                                     */
@@ -1502,14 +1512,17 @@ function bindInstallPrompt() {
 
 function registerServiceWorker() {
   const params = new URLSearchParams(window.location.search);
-  if (DEBUG || params.has('nosw')) return;
+  // `?debug` skips the worker unless `sw` is also present (used by update tests).
+  if (params.has('nosw') || (DEBUG && !params.has('sw'))) return;
   if (!('serviceWorker' in navigator)) return;
   if (!['https:', 'http:'].includes(window.location.protocol)) return;
   if (window.location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(window.location.hostname)) return;
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch((error) => {
-      console.warn('[Magic Mirror] Offline cache could not be installed:', error);
-    });
+    navigator.serviceWorker.register('./sw.js')
+      .then((registration) => updates.attach(registration))
+      .catch((error) => {
+        console.warn('[Magic Mirror] Offline cache could not be installed:', error);
+      });
   });
 }
 
@@ -1576,7 +1589,23 @@ function installDebugApi() {
         drag: drag ? { blockId: drag.blockId, moved: drag.moved } : null,
         particles: particles.length,
         splitButton: { visible: selectionBar.classList.contains('visible'), disabled: btnSplit.disabled, label: splitLabel.textContent },
+        update: {
+          state: updates.getState(),
+          buttonVisible: !btnUpdate.hidden,
+          highlighted: btnUpdate.classList.contains('has-update'),
+          busy: btnUpdate.classList.contains('is-busy'),
+          label: btnUpdate.getAttribute('aria-label'),
+        },
       };
+    },
+
+    /** Test helpers for the PWA update flow. */
+    checkForUpdates() {
+      return updates.check({ manual: true });
+    },
+
+    applyUpdate() {
+      return updates.apply();
     },
 
     /** Test helper: replace the mat with the given values, laid out tidily. */

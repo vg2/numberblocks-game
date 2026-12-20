@@ -34,6 +34,14 @@ Easy options:
 
 For a quick local check without installation, `http://<laptop-ip>:8765` also works while the server is running; the game itself plays fine, only offline install is unavailable without HTTPS.
 
+### Updates in the installed app
+
+The installed PWA replaces the install button with a teal circular-arrows **update button**. Tapping it checks for a newer deployment straight away: if there is one it caches the new files and reloads into the new version ("Updating Magic Mirror…"), and if not it shows a short "Magic Mirror is up to date." toast. When offline it says so instead of failing silently.
+
+The app also checks quietly on its own: about 2.5 seconds after launch, when it returns to the foreground (at most once a minute), when the connection comes back, and every 10 minutes while it is open. If an update is found, the button turns highlighted and starts pulsing ("Update available — tap to update"); in an ordinary browser tab the button stays hidden until then. After the update button is tapped, the new files are downloaded in full before the old offline cache is replaced, so a dropped connection leaves the working copy untouched so the tap can simply be retried.
+
+How detection works: the service worker stores a SHA-256 fingerprint of every app file (except the large vendored Three.js files) alongside its cache in `magic-mirror-v6`. A check re-downloads those small files fresh and compares them, so any deployed change is noticed without anyone bumping a version number. If `sw.js` itself changes, the new worker activates and the page is marked as having an update ready too. Service workers need HTTPS (or localhost), so on plain `http://<laptop-ip>` the update button simply stays hidden.
+
 ## How to play
 
 | Action | Gesture |
@@ -110,7 +118,7 @@ index.html                 page structure, HUD, dialogs, inline icons
 styles.css                 responsive tablet-first styling and dialogs
 serve.py                   no-cache static server bound to 0.0.0.0:8765
 manifest.webmanifest       PWA metadata and icons
-sw.js                      network-first offline cache
+sw.js                      network-first offline cache, file fingerprints, update check/apply messages
 icons/                     generated app icons
 src/
   config.js                mat size, mirror geometry, 3D block dimensions, timings, limit 100
@@ -123,12 +131,15 @@ src/
   render.js                original Canvas 2D renderer; its face artwork is reused in 3D
   render3d.js              Three.js scene: mat, mirror, standing blocks, faces, fx, particles
   main.js                  input, auto-framing camera, actions, animations, UI
+  updates.js               PWA update manager: button states, scheduled checks, apply/reload
   number-words.js          English number names and phoneme tokens
   audio.js                 Web Audio sound effects and buses
   voice.js                 formant-synthesis character voices
 vendor/three/              vendored three.js r187 (three.module.js, three.core.js, RoundedBoxGeometry, licence)
-tests/                     Node tests for layouts, rules, placement, 2D/3D cameras, words
+tests/                     Node tests for layouts, rules, placement, 2D/3D cameras, words, update button states
 ```
+
+`?debug&sw` enables the debug API and the service worker together (used for testing updates); plain `?debug` keeps the worker off.
 
 ### Implementation notes
 
@@ -170,7 +181,7 @@ This branch swaps the rendering and pointer-camera layer for Three.js while leav
 
 ## Test coverage
 
-`npm test` currently has 84 tests covering:
+`npm test` currently has 88 tests covering:
 
 - All layouts 1–100: cell count, bounds, portrait/square orientation, 10×10 size limit, per-cell fill/outline validity, caching, immutability
 - Show layouts and colour sets 1–20, including the joined teen blocks, rainbow Seven, three grey shades in Nineteen, and face anchors for all 1–20 characters
@@ -183,6 +194,7 @@ This branch swaps the rendering and pointer-camera layer for Three.js while leav
 - 3D camera framing: whole play volume framed inside HUD padding on tablet, desktop, and portrait viewports; tight fit and constant orientation; screen-to-mat round trip; ray direction; and 100 blocks staying on screen anywhere in the world
 - 3D auto-framing: content volume wraps mirror, blocks, and numberling headroom with margin; camera sits close for one block and backs away for spread-out blocks and One Hundred; every block stays inside padded bounds on landscape and portrait viewports; toast padding backs the camera out; `lerpCamera3D` blends target and distance and always returns a finite, fixed-pitch camera
 - 3D hit-testing: face/mat hits and misses, nearer-viewer priority when projections overlap, and minimum touch size on a small viewport
+- Update button presentation: hidden in browser tabs when idle, shown when an update is ready, always shown in the installed PWA, busy/highlight states for checking and updating, and hidden when service workers are unsupported; sane check timings
 - Number names and phoneme tables for all numbers 1–100
 
-The browser flows were exercised in headless Chromium with mouse and emulated touch on the 3D prototype branch: copy at the mirror, merge, select/split, double-tap knock-off, refusal over budget with toast, making One Hundred with confetti and dialog, a 12-block gallery, touch drag with DPR 2, the camera gliding to and settling on its auto-fit goal after actions, zooming out for a gallery or One Hundred and back in for a single One, fixed pitch/yaw, and an offline reload served from the service-worker cache. The original 2D flows above were verified on `main`. The remaining validation is real-device playtesting: GPU performance on the tablet, finger feel, tap timing tolerance, audio loudness, and how your son actually uses it.
+The browser flows were exercised in headless Chromium with mouse and emulated touch: copy at the mirror, merge, select/split, double-tap knock-off, refusal over budget with toast, making One Hundred with confetti and dialog, a 12-block gallery, touch drag with DPR 2, the camera gliding to and settling on its auto-fit goal after actions, zooming out for a gallery or One Hundred and back in for a single One, fixed 30° pitch/yaw, offline reload served from the service-worker cache, and the PWA update flow against a local copy of the site — fingerprint baseline in the cache, tap-to-check "up to date" toast, change detection, highlighted update button, cache refresh and reload into the changed version, refreshed baseline afterwards, a friendly offline-check toast, a failed apply leaving the old page and cache untouched with retry working, and a browser tab discovering an update on its own silent check then hiding the button again. The original 2D flows above were verified on `main`. The remaining validation is real-device playtesting: GPU performance on the tablet, finger feel, tap timing tolerance, audio loudness, and how your son actually uses it.
