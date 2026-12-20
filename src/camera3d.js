@@ -1,15 +1,19 @@
 /**
- * Fixed 3D camera maths for the Three.js prototype. Pure functions shared by
- * the WebGL renderer, the pointer input layer, and Node tests.
+ * 3D camera maths for the Three.js prototype. Pure functions shared by the
+ * WebGL renderer, the pointer input layer, and Node tests.
  *
  * World coordinates keep the 2D game's convention: x runs right and y runs
  * "down the mat" toward the viewer. In 3D, world (x, y) lies on the mat at
- * (X = x, Z = y) and Y points up out of the mat. The camera never pans,
- * zooms, or rotates during play: it is always fitted to the whole play
- * volume for the current viewport so every block is on screen.
+ * (X = x, Z = y) and Y points up out of the mat.
+ *
+ * The camera orientation never changes (fixed pitch, field of view and yaw);
+ * only its target and distance move. The game keeps it fitted to the mirror
+ * and every block, so it sits close when there are few blocks and backs away
+ * as blocks spread across the mat. There is no manual pan, zoom, or orbit.
  */
 
-import { CELL, WORLD } from './config.js';
+import { CELL, MIRROR, MIRROR_3D, NUMBERLING, SCENE3D, WORLD } from './config.js';
+import { layoutFor } from './layouts.js';
 
 export const VIEW_3D = Object.freeze({
   fovDeg: 32,
@@ -17,10 +21,19 @@ export const VIEW_3D = Object.freeze({
   pitchDeg: 50,
   near: 60,
   far: 40000,
-  /** Tallest framed point: a full One Hundred block plus numberling headroom. */
+  /** Tallest point in the whole-mat volume: a full One Hundred plus headroom. */
   maxHeight: 10 * CELL + CELL * 1.7,
   /** Space framed below the mat surface for the slab and its shadow. */
   floorDrop: 60,
+});
+
+export const CONTENT_3D = Object.freeze({
+  /** Breathing room kept around the mirror and blocks, in world pixels. */
+  margin: CELL * 0.6,
+  /** Top of the mirror including its star finial. */
+  mirrorTop: MIRROR_3D.standHeight + MIRROR_3D.frameHeight + 48,
+  /** Half depth of the mirror's stand and frame. */
+  mirrorHalfDepth: 36,
 });
 
 const DEG = Math.PI / 180;
@@ -39,6 +52,7 @@ function buildCamera({ target, distance, width, height, fovDeg, near, far, pitch
     height,
     aspect: width / height,
     fovDeg,
+    pitchDeg,
     near,
     far,
     target: { ...target },
@@ -57,21 +71,68 @@ function buildCamera({ target, distance, width, height, fovDeg, near, far, pitch
   };
 }
 
-function volumeCorners(world, view) {
+function volumeCorners(volume) {
   const corners = [];
-  for (const x of [0, world.width]) {
-    for (const y of [-view.floorDrop, view.maxHeight]) {
-      for (const z of [0, world.height]) corners.push({ x, y, z });
+  for (const x of [volume.minX, volume.maxX]) {
+    for (const y of [volume.minY, volume.maxY]) {
+      for (const z of [volume.minZ, volume.maxZ]) corners.push({ x, y, z });
     }
   }
   return corners;
 }
 
+/** The box framed when the whole mat must be visible. */
+export function worldVolume3D(world = WORLD, view = VIEW_3D) {
+  return {
+    minX: 0,
+    maxX: world.width,
+    minY: -view.floorDrop,
+    maxY: view.maxHeight,
+    minZ: 0,
+    maxZ: world.height,
+  };
+}
+
 /**
- * Build the fixed camera for a viewport. `padding` is the CSS-pixel margin
- * kept clear for the HUD and screen edges (top, right, bottom, left).
+ * Axis-aligned 3D box around the standing mirror and every block (including
+ * the numberling floating above it), expanded by `margin` world pixels.
  */
-export function makeCamera3D(viewport, padding = {}, world = WORLD, view = VIEW_3D) {
+export function contentVolume3D(blocks, { margin = CONTENT_3D.margin } = {}) {
+  let minX = MIRROR.x - MIRROR_3D.frameWidth / 2;
+  let maxX = MIRROR.x + MIRROR_3D.frameWidth / 2;
+  let minZ = MIRROR.y - CONTENT_3D.mirrorHalfDepth;
+  let maxZ = MIRROR.y + CONTENT_3D.mirrorHalfDepth;
+  let maxY = CONTENT_3D.mirrorTop;
+
+  const numberlingRise = NUMBERLING.fontSize * (NUMBERLING.lift + 0.5) + NUMBERLING.bob;
+  for (const block of blocks) {
+    const layout = layoutFor(block.value);
+    const halfW = layout.width / 2;
+    const halfT = SCENE3D.thickness / 2;
+    const top = SCENE3D.feetLift + layout.height + numberlingRise;
+    minX = Math.min(minX, block.x - halfW);
+    maxX = Math.max(maxX, block.x + halfW);
+    minZ = Math.min(minZ, block.y - halfT);
+    maxZ = Math.max(maxZ, block.y + halfT);
+    maxY = Math.max(maxY, top);
+  }
+
+  return {
+    minX: minX - margin,
+    maxX: maxX + margin,
+    minY: -margin,
+    maxY: maxY + margin,
+    minZ: minZ - margin,
+    maxZ: maxZ + margin,
+  };
+}
+
+/**
+ * Fit the fixed-orientation camera around an arbitrary volume so every corner
+ * lands inside the padded part of the viewport. Returns a serialisable camera
+ * state used by the renderer, input ray maths, and tests.
+ */
+export function fitCamera3D(volume, viewport, padding = {}, view = VIEW_3D) {
   const width = Math.max(1, viewport.width);
   const height = Math.max(1, viewport.height);
   const pad = {
@@ -81,11 +142,11 @@ export function makeCamera3D(viewport, padding = {}, world = WORLD, view = VIEW_
     left: clampPadding(padding.left),
   };
   const target = {
-    x: world.width / 2,
-    y: (view.maxHeight - view.floorDrop) / 2,
-    z: world.height / 2,
+    x: (volume.minX + volume.maxX) / 2,
+    y: (volume.minY + volume.maxY) / 2,
+    z: (volume.minZ + volume.maxZ) / 2,
   };
-  const corners = volumeCorners(world, view);
+  const corners = volumeCorners(volume);
   const shared = { target, width, height, fovDeg: view.fovDeg, near: view.near, far: view.far, pitchDeg: view.pitchDeg };
 
   const fits = (distance) => {
@@ -101,14 +162,43 @@ export function makeCamera3D(viewport, padding = {}, world = WORLD, view = VIEW_
 
   // The projected volume shrinks monotonically as the camera backs away, so a
   // binary search finds the closest distance that still frames every corner.
-  let lo = 100;
-  let hi = 100000;
-  for (let i = 0; i < 48; i += 1) {
+  let lo = 20;
+  let hi = 200000;
+  for (let i = 0; i < 52; i += 1) {
     const mid = (lo + hi) / 2;
     if (fits(mid)) hi = mid;
     else lo = mid;
   }
   return buildCamera({ ...shared, distance: hi * 1.002 });
+}
+
+/** Fit the camera so the mirror and all blocks are framed with breathing room. */
+export function fitCameraToBlocks(blocks, viewport, padding = {}, { margin = CONTENT_3D.margin, view = VIEW_3D } = {}) {
+  return fitCamera3D(contentVolume3D(blocks, { margin }), viewport, padding, view);
+}
+
+/** Fit the whole mat (used by tests and as a reference framing). */
+export function makeCamera3D(viewport, padding = {}, world = WORLD, view = VIEW_3D) {
+  return fitCamera3D(worldVolume3D(world, view), viewport, padding, view);
+}
+
+/** Blend two camera states with the same orientation (target and distance). */
+export function lerpCamera3D(from, to, t) {
+  const k = Math.min(Math.max(t, 0), 1);
+  return buildCamera({
+    target: {
+      x: from.target.x + (to.target.x - from.target.x) * k,
+      y: from.target.y + (to.target.y - from.target.y) * k,
+      z: from.target.z + (to.target.z - from.target.z) * k,
+    },
+    distance: from.distance + (to.distance - from.distance) * k,
+    width: to.width,
+    height: to.height,
+    fovDeg: to.fovDeg,
+    near: to.near,
+    far: to.far,
+    pitchDeg: to.pitchDeg,
+  });
 }
 
 /** Project a 3D point to CSS pixels within the camera's stored viewport. */

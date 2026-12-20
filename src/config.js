@@ -71,6 +71,14 @@ export const SCENE3D = Object.freeze({
   dragLift: CELL * 0.34,
 });
 
+/** Dimensions of the standing 3D mirror built in render3d.js. */
+export const MIRROR_3D = Object.freeze({
+  standHeight: 78,
+  frameWidth: 332,
+  frameHeight: 334,
+  frameDepth: 30,
+});
+
 export const TIMING = Object.freeze({
   reflowMs: 480,
   copyMs: 620,

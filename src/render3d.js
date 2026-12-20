@@ -14,6 +14,7 @@ import {
   CELL,
   MAX_TOTAL,
   MIRROR,
+  MIRROR_3D,
   NUMBERLING,
   SCENE3D,
   WORLD,
@@ -24,8 +25,8 @@ import { drawFaceLayer, faceOpenness, hashText, shade } from './render.js';
 const TAU = Math.PI * 2;
 const FACE_FONT = '"Trebuchet MS", "Segoe UI", Arial, sans-serif';
 const SLAB = 24;
-const MIRROR_STAND = 78;
-const MIRROR_FRAME = { width: 332, height: 334, depth: 30 };
+const MIRROR_STAND = MIRROR_3D.standHeight;
+const MIRROR_FRAME = { width: MIRROR_3D.frameWidth, height: MIRROR_3D.frameHeight, depth: MIRROR_3D.frameDepth };
 const UP = new THREE.Vector3(0, 1, 0);
 
 /* ------------------------------------------------------------------ */

@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CELL, SCENE3D, WORLD } from '../src/config.js';
-import { VIEW_3D, makeCamera3D, projectPoint, rayFromScreen, screenToGround } from '../src/camera3d.js';
+import { CELL, MIRROR, MIRROR_3D, SCENE3D, START_POSITION, WORLD } from '../src/config.js';
+import {
+  CONTENT_3D,
+  VIEW_3D,
+  contentVolume3D,
+  fitCamera3D,
+  fitCameraToBlocks,
+  lerpCamera3D,
+  makeCamera3D,
+  projectPoint,
+  rayFromScreen,
+  screenToGround,
+} from '../src/camera3d.js';
 import { blockAtPoint3D, blockScreenRect, blockSize } from '../src/placement.js';
 import { faceOpenness, hashText } from '../src/render.js';
 
@@ -167,6 +178,138 @@ test('blockAtPoint3D keeps small blocks touchable on a small viewport', () => {
   assert.ok(rect.maxX - rect.minX < 58, 'block is smaller than the minimum touch size on a phone');
   assert.equal(blockAtPoint3D([one], cam, { x: cx + 26, y: cy })?.id, 'one', 'padded hit area');
   assert.equal(blockAtPoint3D([one], cam, { x: cx + 60, y: cy }), null, 'outside padded hit area');
+});
+
+/** Lay out blocks like the game's setValues helper: four per row below the mirror. */
+function tidyBlocks(values) {
+  const mirrorLeft = MIRROR.x - MIRROR_3D.frameWidth / 2 - 46;
+  const mirrorRight = MIRROR.x + MIRROR_3D.frameWidth / 2 + 46;
+  const placed = [];
+  values.forEach((value, index) => {
+    const size = blockSize(value);
+    const col = index % 4;
+    const row = Math.floor(index / 4);
+    const rectAt = (x, y) => ({
+      minX: x - size.width / 2,
+      minY: y - size.height / 2,
+      maxX: x + size.width / 2,
+      maxY: y + size.height / 2,
+    });
+    const desired = { x: 360 + col * 480, y: 760 + row * 310 };
+    let chosen = { x: WORLD.width / 2, y: 900, rect: rectAt(WORLD.width / 2, 900) };
+    // Nudge into the world and sideways/down until clear of the mirror zone and earlier blocks.
+    for (let n = 0; n < 400; n += 1) {
+      const x = Math.min(Math.max(desired.x + (n % 20) * CELL * 0.25, size.width / 2 + 26), WORLD.width - size.width / 2 - 26);
+      const y = Math.min(Math.max(desired.y + Math.floor(n / 20) * CELL * 0.25, size.height / 2 + 26), WORLD.height - size.height / 2 - 26);
+      const rect = rectAt(x, y);
+      const hitsMirror = rect.maxX > mirrorLeft && rect.minX < mirrorRight
+        && rect.maxY > MIRROR.y - 200 && rect.minY < MIRROR.y + 250;
+      const hitsOther = placed.some((other) => rect.minX < other.rect.maxX && rect.maxX > other.rect.minX
+        && rect.minY < other.rect.maxY && rect.maxY > other.rect.minY);
+      if (!hitsMirror && !hitsOther) {
+        chosen = { x, y, rect };
+        break;
+      }
+    }
+    placed.push({ id: `b${index}`, value, x: chosen.x, y: chosen.y, z: index + 1, rect: chosen.rect });
+  });
+  return placed;
+}
+
+test('content volume wraps the mirror and every block with margin', () => {
+  const single = [{ id: 'one', value: 1, x: START_POSITION.x, y: START_POSITION.y, z: 1 }];
+  const volume = contentVolume3D(single);
+  assert.ok(volume.minX <= MIRROR.x - MIRROR_3D.frameWidth / 2 - CONTENT_3D.margin + 1e-6, 'mirror left edge is inside');
+  assert.ok(volume.maxX >= MIRROR.x + MIRROR_3D.frameWidth / 2 + CONTENT_3D.margin - 1e-6, 'mirror right edge is inside');
+  assert.ok(volume.minZ <= MIRROR.y - CONTENT_3D.mirrorHalfDepth - CONTENT_3D.margin + 1e-6, 'mirror back is inside');
+  assert.ok(volume.maxZ >= START_POSITION.y + SCENE3D.thickness / 2 + CONTENT_3D.margin - 1e-6, 'One front is inside');
+  assert.ok(volume.maxY >= CONTENT_3D.mirrorTop, 'mirror top is inside');
+
+  const tall = [{ id: 'hundred', value: 100, x: 1000, y: 910, z: 1 }];
+  const tallVolume = contentVolume3D(tall);
+  assert.ok(tallVolume.maxY > tallVolume.minY + 10 * CELL, 'tall block height is included');
+  assert.ok(tallVolume.minX < 1000 - 5 * CELL, 'tall block width is included');
+  assert.ok(tallVolume.maxY > volume.maxY, 'taller content frames higher than just the mirror');
+});
+
+test('the camera sits close for few blocks and backs away as blocks spread out', () => {
+  const pad = { top: 92, right: 24, bottom: 20, left: 24 };
+  const wholeMat = makeCamera3D(TABLET, pad);
+  const one = [{ id: 'one', value: 1, x: START_POSITION.x, y: START_POSITION.y, z: 1 }];
+  const closed = fitCameraToBlocks(one, TABLET, pad);
+  assert.ok(closed.distance < wholeMat.distance * 0.75, `one block zoomed in (${closed.distance.toFixed(0)} vs whole mat ${wholeMat.distance.toFixed(0)})`);
+
+  const gallery = tidyBlocks([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 33]);
+  const wide = fitCameraToBlocks(gallery, TABLET, pad);
+  assert.ok(wide.distance > closed.distance * 1.25, `more blocks zoom out (${closed.distance.toFixed(0)} -> ${wide.distance.toFixed(0)})`);
+
+  const hundred = fitCameraToBlocks([{ id: 'h', value: 100, x: 1000, y: 910, z: 1 }], TABLET, pad);
+  assert.ok(hundred.distance > closed.distance, 'a One Hundred needs a wider view than a single One');
+
+  // Every block in the gallery stays inside the padded part of the viewport.
+  for (const b of gallery) {
+    const r = blockScreenRect(b, wide);
+    assert.ok(r.minX >= pad.left - 1e-3 && r.maxX <= TABLET.width - pad.right + 1e-3, `block ${b.value} within padded x`);
+    assert.ok(r.minY >= pad.top - 1e-3 && r.maxY <= TABLET.height - pad.bottom + 1e-3, `block ${b.value} within padded y`);
+  }
+});
+
+test('visible toasts make the camera back out to keep the framed content clear', () => {
+  const blocks = tidyBlocks([1, 2, 3, 4, 5, 6]);
+  const normal = fitCameraToBlocks(blocks, TABLET, TABLET_PAD);
+  const withToast = fitCameraToBlocks(blocks, TABLET, { ...TABLET_PAD, top: TABLET_PAD.top + 70 });
+  assert.ok(withToast.distance > normal.distance, 'extra top padding zooms out');
+  for (const b of blocks) {
+    const r = blockScreenRect(b, withToast);
+    assert.ok(r.minY >= TABLET_PAD.top + 70 - 1e-3, `block ${b.value} starts below the toast area`);
+  }
+});
+
+test('a lone block is framed inside the padding even on a portrait viewport', () => {
+  const viewport = { width: 390, height: 844 };
+  const pad = { top: 90, right: 14, bottom: 20, left: 14 };
+  const blocks = tidyBlocks([1, 2, 3]);
+  const cam = fitCameraToBlocks(blocks, viewport, pad);
+  for (const b of blocks) {
+    const r = blockScreenRect(b, cam);
+    assert.ok(r.minX >= pad.left - 1e-3 && r.maxX <= viewport.width - pad.right + 1e-3, `portrait block ${b.value} x`);
+    assert.ok(r.minY >= pad.top - 1e-3 && r.maxY <= viewport.height - pad.bottom + 1e-3, `portrait block ${b.value} y`);
+  }
+  // Orientation is unchanged by the fit.
+  assert.equal(cam.position.x, cam.target.x);
+  assert.ok(cam.position.y > cam.target.y && cam.position.z > cam.target.z);
+});
+
+test('lerpCamera3D blends target and distance and always returns a valid camera', () => {
+  const pad = { top: 92, right: 24, bottom: 20, left: 24 };
+  const one = fitCameraToBlocks([{ id: 'one', value: 1, x: START_POSITION.x, y: START_POSITION.y, z: 1 }], TABLET, pad);
+  const many = fitCameraToBlocks(tidyBlocks([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 33]), TABLET, pad);
+  assert.ok(many.distance > one.distance + 1, 'test needs different goal distances');
+  assert.ok(Number.isFinite(one.pitchDeg), 'camera state records its pitch');
+
+  const mid = lerpCamera3D(one, many, 0.5);
+  approximately(mid.distance, (one.distance + many.distance) / 2, 1e-9, 'mid distance');
+  for (const axis of ['x', 'y', 'z']) {
+    approximately(mid.target[axis], (one.target[axis] + many.target[axis]) / 2, 1e-9, `mid target ${axis}`);
+    assert.ok(Number.isFinite(mid.position[axis]), `mid position ${axis} finite`);
+    assert.ok(Number.isFinite(mid.basis.forward[axis]) && Number.isFinite(mid.basis.up[axis]), `mid basis ${axis} finite`);
+  }
+  const projected = projectPoint(mid, { x: 1000, y: 100, z: 600 });
+  assert.ok(Number.isFinite(projected.x) && Number.isFinite(projected.y) && Number.isFinite(projected.depth), 'projection stays finite');
+  // The camera still sits along the fixed pitch offset from its target.
+  const pitch = Math.atan2(mid.position.y - mid.target.y, mid.position.z - mid.target.z);
+  approximately(pitch, (VIEW_3D.pitchDeg * Math.PI) / 180, 1e-9, 'mid pitch');
+
+  const start = lerpCamera3D(one, many, 0);
+  const end = lerpCamera3D(one, many, 1);
+  assert.deepEqual(start.position, one.position);
+  assert.deepEqual(end.position, many.position);
+  assert.deepEqual(end.basis, many.basis);
+
+  // A fitted volume takes its own framing: a pad-only call still frames corners.
+  const volume = contentVolume3D([{ id: 'one', value: 1, x: START_POSITION.x, y: START_POSITION.y, z: 1 }]);
+  const direct = fitCamera3D(volume, TABLET, pad);
+  assert.deepEqual(direct.position, one.position);
 });
 
 test('face openness animates blinks and stays open for happy or surprised faces', () => {

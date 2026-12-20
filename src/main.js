@@ -32,7 +32,12 @@ import {
   totalValue,
   validateState,
 } from './rules.js';
-import { makeCamera3D, projectPoint, screenToGround } from './camera3d.js';
+import {
+  fitCameraToBlocks,
+  lerpCamera3D,
+  projectPoint,
+  screenToGround,
+} from './camera3d.js';
 import { createRenderer3D } from './render3d.js';
 import {
   configureAudio,
@@ -152,9 +157,13 @@ function saveProfile() {
 let state = createInitialState();
 
 const viewport = { width: 1280, height: 800, dpr: 1 };
-// The 3D prototype uses one fixed camera, refitted only when the viewport
-// changes. It never pans, zooms, or rotates while playing.
+// The 3D camera keeps one fixed viewing angle but automatically frames the
+// mirror and every block: close in when there are few blocks, backing away as
+// more arrive. `camera` is the state being rendered and used for picking;
+// `cameraGoal` is the framing it glides toward. There is no manual pan,
+// zoom, or orbit.
 let camera = null;
+let cameraGoal = null;
 
 let selectedId = null;
 let lastTap = null; // { blockId, time } for double-tap detection
@@ -213,9 +222,12 @@ function maybeUpdateBest(value) {
 }
 
 function hideToast() {
+  const wasVisible = toastVisible;
   toastVisible = false;
   window.clearTimeout(toastTimer);
   toast.classList.remove('visible');
+  // Leave room for a visible message by backing the camera out a little.
+  if (wasVisible && !drag) requestFit();
 }
 
 function showToast(message, duration = 3000) {
@@ -226,6 +238,7 @@ function showToast(message, duration = 3000) {
   toastTimer = window.setTimeout(() => {
     hideToast();
   }, duration);
+  if (!drag) requestFit();
 }
 
 function anyDialogOpen() {
@@ -414,16 +427,32 @@ function updateParticles(dt) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Viewport and fixed 3D camera                                        */
+/* Viewport and auto-framing 3D camera                                 */
 /* ------------------------------------------------------------------ */
 
 function viewportPadding() {
-  // Space kept clear for the HUD. The 3D camera is fixed for a given
-  // viewport: toasts may overlap the far edge of the mat but never move it.
+  // Keep the HUD, and any visible toast, clear of the framed content.
   const hudRect = hud.getBoundingClientRect();
-  const top = Math.max(72, Math.round(hudRect.bottom) + 12);
-  const side = viewport.width < 640 ? 12 : 24;
-  return { top, right: side, bottom: 22, left: side };
+  let top = Math.max(72, Math.round(hudRect.bottom) + 14);
+  if (toastVisible) {
+    const toastRect = toast.getBoundingClientRect();
+    top = Math.max(top, Math.round(toastRect.bottom) + 14);
+  }
+  const side = viewport.width < 640 ? 14 : 24;
+  return { top, right: side, bottom: 20, left: side };
+}
+
+function computeCameraGoal() {
+  return fitCameraToBlocks(state.blocks, viewport, viewportPadding());
+}
+
+/**
+ * Re-aim the camera at the mirror and every block. The glide happens in
+ * update(); `snap` jumps straight there, and Reduce Motion always snaps.
+ */
+function requestFit({ snap = false } = {}) {
+  cameraGoal = computeCameraGoal();
+  if (!camera || snap || settings.reduceMotion) camera = cameraGoal;
 }
 
 function resizeCanvas() {
@@ -431,7 +460,7 @@ function resizeCanvas() {
   viewport.width = Math.max(1, rect.width || window.innerWidth);
   viewport.height = Math.max(1, rect.height || window.innerHeight);
   viewport.dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-  camera = makeCamera3D(viewport, viewportPadding());
+  requestFit({ snap: true });
 }
 
 /* ------------------------------------------------------------------ */
@@ -544,6 +573,7 @@ function performCopy(blockId) {
       },
     ],
   };
+  requestFit();
   hintAlpha = 0;
   lastInteractionAt = performance.now();
 }
@@ -606,6 +636,7 @@ function performMerge(idA, idB) {
     resultValue,
     position: { x: merged.x, y: merged.y },
   };
+  requestFit();
   hintAlpha = 0;
   lastInteractionAt = performance.now();
 }
@@ -685,6 +716,7 @@ function performSplit(blockId) {
     lowId: low.id,
     highId: high.id,
   };
+  requestFit();
   hintAlpha = 0;
   lastInteractionAt = performance.now();
 }
@@ -765,6 +797,7 @@ function performKnockOff(blockId) {
     lowId: remainder.id,
     highId: one.id,
   };
+  requestFit();
   hintAlpha = 0;
   lastInteractionAt = performance.now();
 }
@@ -877,6 +910,7 @@ function parkBlock(blockId) {
 
   selectedId = null;
   updateSelectionBar();
+  requestFit();
   lastInteractionAt = performance.now();
 }
 
@@ -900,6 +934,7 @@ function resetGame() {
   stopVoice();
   updateBudget();
   updateRecordText();
+  requestFit();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1192,6 +1227,23 @@ function shouldShowHint(nowMs) {
 }
 
 function update(dt, nowMs) {
+  // Camera glide toward the framing that fits the mirror and every block.
+  // It pauses while a block is held so the mat under the pointer stays put.
+  const holdingBlock = Boolean(drag) && gesture === 'drag';
+  if (cameraGoal && !holdingBlock) {
+    if (!camera || settings.reduceMotion) {
+      camera = cameraGoal;
+    } else {
+      const factor = 1 - Math.exp(-dt * 6.5);
+      camera = lerpCamera3D(camera, cameraGoal, factor);
+      const close = Math.abs(camera.distance - cameraGoal.distance) < 0.5
+        && Math.abs(camera.target.x - cameraGoal.target.x) < 0.4
+        && Math.abs(camera.target.y - cameraGoal.target.y) < 0.4
+        && Math.abs(camera.target.z - cameraGoal.target.z) < 0.4;
+      if (close) camera = cameraGoal;
+    }
+  }
+
   // Active block animation.
   if (fx) {
     fx.elapsed += dt * 1000;
@@ -1351,6 +1403,7 @@ function bindUI() {
 
   optMotion.addEventListener('change', () => {
     settings.reduceMotion = optMotion.checked;
+    if (settings.reduceMotion && cameraGoal) camera = cameraGoal;
     saveProfile();
   });
 
@@ -1505,6 +1558,10 @@ function installDebugApi() {
           width: camera.width,
           height: camera.height,
         },
+        goal: cameraGoal ? {
+          target: cameraGoal.target,
+          distance: cameraGoal.distance,
+        } : null,
         viewport: { ...viewport },
         fx: fx ? { type: fx.type, kind: fx.kind ?? null, t: fx.t } : null,
         selectedId,
@@ -1561,6 +1618,7 @@ function installDebugApi() {
 
       updateSelectionBar();
       updateBudget();
+      requestFit({ snap: true });
       lastInteractionAt = performance.now();
       return this.snapshot();
     },
