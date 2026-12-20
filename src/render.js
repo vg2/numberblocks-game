@@ -70,7 +70,7 @@ function inkFor(hex) {
   return perceivedLightness(hex) > 0.62 ? '#1f2937' : '#ffffff';
 }
 
-function hashText(text) {
+export function hashText(text) {
   let hash = 0;
   for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) | 0;
   return Math.abs(hash);
@@ -811,6 +811,30 @@ function drawHundredEyeFace(ctx, layout, options, time) {
   // Wide smile below the eye, using a fixed centre so it does not jump on blink.
   const mouthY = eyeCy + fullH / 2 + CELL * 0.5;
   drawMouth(ctx, 0, mouthY, CELL * 0.88, '#ffffff', happy, surprised, 1.65);
+}
+
+/** Current eye-openness for a face at `time` seconds; used to time redraws. */
+export function faceOpenness(time, seed, happy, surprised) {
+  return blinkFactor(time, seed, Boolean(happy), Boolean(surprised));
+}
+
+/**
+ * Draw only a character's face (One's single eye, One Hundred's big eye, or
+ * the usual pair of eyes and smile), centred on the canvas' current origin.
+ * The 3D renderer paints this onto a texture plane in front of each block.
+ */
+export function drawFaceLayer(ctx, layout, options, time) {
+  const faceOptions = {
+    seed: options.seed,
+    happy: Boolean(options.happy),
+    surprised: Boolean(options.surprised),
+  };
+  ctx.save();
+  ctx.translate(layout.width / 2, layout.height / 2);
+  if (layout.value === 1) drawOneEyeFace(ctx, layout, faceOptions, time);
+  else if (layout.value === MAX_TOTAL) drawHundredEyeFace(ctx, layout, faceOptions, time);
+  else drawFace(ctx, layout, faceOptions, time);
+  ctx.restore();
 }
 
 /**

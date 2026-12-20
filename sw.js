@@ -3,7 +3,7 @@
  * picked up whenever the tablet is online, and fall back to the cache when
  * there is no connection.
  */
-const CACHE_NAME = 'magic-mirror-v4';
+const CACHE_NAME = 'magic-mirror-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const ASSETS = [
   './icons/icon-maskable-512.png',
   './src/audio.js',
   './src/camera.js',
+  './src/camera3d.js',
   './src/config.js',
   './src/layout-overrides.js',
   './src/layouts.js',
@@ -21,8 +22,12 @@ const ASSETS = [
   './src/number-words.js',
   './src/placement.js',
   './src/render.js',
+  './src/render3d.js',
   './src/rules.js',
   './src/voice.js',
+  './vendor/three/three.module.js',
+  './vendor/three/three.core.js',
+  './vendor/three/addons/geometries/RoundedBoxGeometry.js',
 ];
 
 self.addEventListener('install', (event) => {

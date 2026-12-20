@@ -21,10 +21,6 @@
     <symbol id="i-star" viewBox="0 0 24 24">
       <path d="M12 2.6l2.7 5.8 6.3.8-4.6 4.3 1.2 6.2L12 16.7l-5.6 3 1.2-6.2L3 9.2l6.3-.8L12 2.6z" fill="currentColor"/>
     </symbol>
-    <symbol id="i-fit" viewBox="0 0 24 24">
-      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
-    </symbol>
     <symbol id="i-settings" viewBox="0 0 24 24">
       <path d="M4 6h9M18.5 6H20M4 12h2M10.5 12H20M4 18h6M15.5 18H20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
       <circle cx="15.7" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="2.2"/>
@@ -42,7 +38,7 @@
     </symbol>
   </svg>
 
-  <canvas id="stage" aria-label="Magic mirror play mat. Drag blocks with one finger; pinch or drag the background to look around."></canvas>
+  <canvas id="stage" aria-label="Magic mirror play mat in 3D. Drag blocks with one finger to move, copy or merge them."></canvas>
 
   <header id="hud" class="hud">
     <div class="brand" aria-label="Magic Mirror Numbers">
@@ -59,9 +55,6 @@
     <div class="hud-actions">
       <button id="btnInstall" class="icon-btn" type="button" aria-label="Install app" title="Install app" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-install"/></svg>
-      </button>
-      <button id="btnFit" class="icon-btn" type="button" aria-label="Fit everything on screen" title="Fit view">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-fit"/></svg>
       </button>
       <button id="btnSettings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"/></svg>
@@ -196,6 +189,14 @@
     </div>
   </dialog>
 
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/three.module.js",
+      "three/addons/": "./vendor/three/addons/"
+    }
+  }
+  </script>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

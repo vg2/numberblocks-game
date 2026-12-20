@@ -3,16 +3,17 @@ import {
   MAX_TOTAL,
   MIRROR,
   MIRROR_BOUNDS,
+  SCENE3D,
   TIMING,
   WORLD,
 } from './config.js';
 import { layoutFor } from './layouts.js';
 import {
-  blockAtPoint,
+  blockAtPoint3D,
   blockRect,
+  blockScreenRect,
   blockSize,
   clampCenterToWorld,
-  contentBounds,
   findFreeSpot,
   findMergeTarget,
   isCenterOnMirror,
@@ -31,15 +32,8 @@ import {
   totalValue,
   validateState,
 } from './rules.js';
-import {
-  clampCamera,
-  fitCamera,
-  lerpCamera,
-  panCamera,
-  screenToWorld,
-  worldToScreen,
-} from './camera.js';
-import { renderScene } from './render.js';
+import { makeCamera3D, projectPoint, screenToGround } from './camera3d.js';
+import { createRenderer3D } from './render3d.js';
 import {
   configureAudio,
   installAudioUnlock,
@@ -60,7 +54,7 @@ import { numberWord } from './number-words.js';
 const $ = (id) => document.getElementById(id);
 
 const canvas = $('stage');
-const ctx = canvas.getContext('2d');
+const renderer3d = createRenderer3D(canvas);
 const hud = $('hud');
 const budget = $('budget');
 const budgetFill = $('budgetFill');
@@ -71,7 +65,6 @@ const btnSplit = $('btnSplit');
 const splitLabel = $('splitLabel');
 
 const btnInstall = $('btnInstall');
-const btnFit = $('btnFit');
 const btnSettings = $('btnSettings');
 const btnReset = $('btnReset');
 const btnHelpClose = $('btnHelpClose');
@@ -159,16 +152,14 @@ function saveProfile() {
 let state = createInitialState();
 
 const viewport = { width: 1280, height: 800, dpr: 1 };
+// The 3D prototype uses one fixed camera, refitted only when the viewport
+// changes. It never pans, zooms, or rotates while playing.
 let camera = null;
-let cameraGoal = null;
-let fitZoom = 0.8;
-let userAdjustedView = false;
 
 let selectedId = null;
 let lastTap = null; // { blockId, time } for double-tap detection
 let drag = null;
-let gesture = null; // null | 'drag' | 'pan' | 'pinch'
-let pinch = null;
+let gesture = null; // null | 'drag'
 const backgroundPointers = new Map();
 
 let hiddenIds = new Set();
@@ -221,12 +212,10 @@ function maybeUpdateBest(value) {
   updateRecordText();
 }
 
-function hideToast({ refit = true } = {}) {
-  const wasVisible = toastVisible;
+function hideToast() {
   toastVisible = false;
   window.clearTimeout(toastTimer);
   toast.classList.remove('visible');
-  if (wasVisible && refit && !userAdjustedView && !fx) setFit(false);
 }
 
 function showToast(message, duration = 3000) {
@@ -237,7 +226,6 @@ function showToast(message, duration = 3000) {
   toastTimer = window.setTimeout(() => {
     hideToast();
   }, duration);
-  if (!userAdjustedView && !fx) setFit(false);
 }
 
 function anyDialogOpen() {
@@ -332,7 +320,17 @@ function randomBetween(min, max) {
   return min + Math.random() * (max - min);
 }
 
-function spawnSparkleBurst(x, y, color, count = 12, spread = 70) {
+/** Height above the mat that particles start from for a block of `value`. */
+function particleHeight(value, fraction = 0.55) {
+  const layout = layoutFor(value);
+  return SCENE3D.feetLift + layout.rows * CELL * fraction;
+}
+
+/**
+ * Sparkles are simulated in world (x, y) across the mat and at height `h`
+ * above it, so bursts fountain up from the block and drift down under gravity.
+ */
+function spawnSparkleBurst(x, y, color, count = 12, spread = 70, height = particleHeight(1)) {
   const total = settings.reduceMotion ? Math.ceil(count * 0.4) : count;
   for (let i = 0; i < total; i += 1) {
     const angle = Math.random() * Math.PI * 2;
@@ -343,9 +341,12 @@ function spawnSparkleBurst(x, y, color, count = 12, spread = 70) {
       kind: star ? 'star' : 'dot',
       x: x + randomBetween(-spread, spread),
       y: y + randomBetween(-spread, spread) * 0.65,
+      h: height + randomBetween(-spread, spread) * 0.55,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed - 90,
+      vh: randomBetween(130, 380),
       g: 80,
+      gh: -900,
       drag: 2.1,
       life,
       maxLife: life,
@@ -357,9 +358,9 @@ function spawnSparkleBurst(x, y, color, count = 12, spread = 70) {
   }
 }
 
-function spawnConfetti(x, y, count = 160) {
+function spawnConfetti(x, y, count = 160, height = 380) {
   if (settings.reduceMotion) {
-    spawnSparkleBurst(x, y, '#fbbf24', 18, 180);
+    spawnSparkleBurst(x, y, '#fbbf24', 18, 180, height);
     return;
   }
   for (let i = 0; i < count; i += 1) {
@@ -370,9 +371,12 @@ function spawnConfetti(x, y, count = 160) {
       kind: 'confetti',
       x: x + randomBetween(-160, 160),
       y: y + randomBetween(-100, 100),
+      h: height + randomBetween(-180, 300),
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
+      vh: randomBetween(60, 460),
       g: 640,
+      gh: -560,
       drag: 0.7,
       life,
       maxLife: life,
@@ -391,7 +395,7 @@ function updateParticles(dt) {
   for (let i = particles.length - 1; i >= 0; i -= 1) {
     const p = particles[i];
     p.life -= dt;
-    if (p.life <= 0 || p.y > WORLD.height + 400) {
+    if (p.life <= 0 || p.y > WORLD.height + 400 || (p.h != null && p.h < -80)) {
       particles.splice(i, 1);
       continue;
     }
@@ -400,71 +404,34 @@ function updateParticles(dt) {
     p.vy = p.vy * damping + p.g * dt;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
+    if (p.h != null) {
+      p.vh = (p.vh ?? 0) + (p.gh ?? 0) * dt;
+      p.h += p.vh * dt;
+    }
     p.rot += p.vr * dt;
     if (p.kind === 'confetti') p.wobble += p.vr * dt * 0.8;
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Camera and layout                                                   */
+/* Viewport and fixed 3D camera                                        */
 /* ------------------------------------------------------------------ */
+
+function viewportPadding() {
+  // Space kept clear for the HUD. The 3D camera is fixed for a given
+  // viewport: toasts may overlap the far edge of the mat but never move it.
+  const hudRect = hud.getBoundingClientRect();
+  const top = Math.max(72, Math.round(hudRect.bottom) + 12);
+  const side = viewport.width < 640 ? 12 : 24;
+  return { top, right: side, bottom: 22, left: side };
+}
 
 function resizeCanvas() {
   const rect = canvas.getBoundingClientRect();
-  const width = Math.max(1, rect.width || window.innerWidth);
-  const height = Math.max(1, rect.height || window.innerHeight);
-  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-  viewport.width = width;
-  viewport.height = height;
-  viewport.dpr = dpr;
-  const pixelW = Math.max(1, Math.round(width * dpr));
-  const pixelH = Math.max(1, Math.round(height * dpr));
-  if (canvas.width !== pixelW) canvas.width = pixelW;
-  if (canvas.height !== pixelH) canvas.height = pixelH;
-}
-
-function currentPadding() {
-  const hudRect = hud.getBoundingClientRect();
-  let top = Math.max(64, hudRect.bottom + 10);
-  if (toastVisible) {
-    // Keep the blocks clear of a visible message so large characters are not
-    // hidden behind it. The camera glides back once the message fades.
-    const toastRect = toast.getBoundingClientRect();
-    top = Math.max(top, toastRect.bottom + 12);
-  }
-  const bottom = 24;
-  const side = viewport.width < 640 ? 12 : 24;
-  return { top, right: side, bottom, left: side };
-}
-
-function computeFitGoal() {
-  const bounds = contentBounds(state.blocks, 34);
-  const goal = fitCamera(bounds, viewport, currentPadding(), { maxFitZoom: 1.35 });
-  return clampCamera(goal, { world: WORLD, minZoom: goal.zoom, maxZoom: Math.max(goal.zoom, 10) });
-}
-
-function setFit(snap = false) {
-  const goal = computeFitGoal();
-  cameraGoal = goal;
-  fitZoom = goal.zoom;
-  if (!camera) {
-    camera = { ...goal };
-    return;
-  }
-  if (snap || settings.reduceMotion) camera = { ...goal };
-}
-
-function autoFit() {
-  userAdjustedView = false;
-  setFit(false);
-}
-
-function cameraLimits() {
-  return {
-    world: WORLD,
-    minZoom: fitZoom,
-    maxZoom: Math.min(3.2, Math.max(2, fitZoom * 3.6)),
-  };
+  viewport.width = Math.max(1, rect.width || window.innerWidth);
+  viewport.height = Math.max(1, rect.height || window.innerHeight);
+  viewport.dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  camera = makeCamera3D(viewport, viewportPadding());
 }
 
 /* ------------------------------------------------------------------ */
@@ -475,7 +442,8 @@ function cellVisuals(block) {
   const layout = layoutFor(block.value);
   return layout.cells.map((cell) => ({
     x: block.x + (cell.x - layout.cols / 2 + 0.5) * CELL,
-    y: block.y + (cell.y - layout.rows / 2 + 0.5) * CELL,
+    y: block.y,
+    h: SCENE3D.feetLift + (layout.rows - 1 - cell.y + 0.5) * CELL,
     fill: cell.fill,
     outline: cell.outline ?? null,
   }));
@@ -483,7 +451,14 @@ function cellVisuals(block) {
 
 function spawnRevealEffects(block) {
   const layout = layoutFor(block.value);
-  spawnSparkleBurst(block.x, block.y, layout.color, 10, Math.min(layout.width, layout.height) * 0.36);
+  spawnSparkleBurst(
+    block.x,
+    block.y,
+    layout.color,
+    10,
+    Math.min(layout.width, layout.height) * 0.36,
+    particleHeight(block.value, 0.6),
+  );
 }
 
 function performCopy(blockId) {
@@ -535,7 +510,6 @@ function performCopy(blockId) {
   mirrorState.highlight = null;
   mirrorState.flash = 1;
   mirrorState.denied = 0;
-  autoFit();
 
   playSfx('copy');
   const fullMessage = result.preview.nextTotal >= MAX_TOTAL
@@ -607,8 +581,8 @@ function performMerge(idA, idB) {
   const targets = cellVisuals(merged);
   const sources = [...sourceA, ...sourceB];
   const cells = sources.map((source, index) => ({
-    from: { x: source.x, y: source.y },
-    to: { x: targets[index].x, y: targets[index].y },
+    from: { x: source.x, y: source.y, h: source.h },
+    to: { x: targets[index].x, y: targets[index].y, h: targets[index].h },
     fill: source.fill,
     outline: source.outline,
   }));
@@ -618,7 +592,6 @@ function performMerge(idA, idB) {
   updateBudget();
   hiddenIds = new Set([merged.id]);
   mirrorState.highlight = null;
-  autoFit();
   playSfx('merge');
 
   fx = {
@@ -679,14 +652,14 @@ function performSplit(blockId) {
   const highTargets = cellVisuals(high);
   const cells = [
     ...lowTargets.map((target, index) => ({
-      from: { x: sourceCenters[index].x, y: sourceCenters[index].y },
-      to: { x: target.x, y: target.y },
+      from: { x: sourceCenters[index].x, y: sourceCenters[index].y, h: sourceCenters[index].h },
+      to: { x: target.x, y: target.y, h: target.h },
       fill: target.fill,
       outline: target.outline,
     })),
     ...highTargets.map((target, index) => ({
-      from: { x: sourceCenters[lowValue + index].x, y: sourceCenters[lowValue + index].y },
-      to: { x: target.x, y: target.y },
+      from: { x: sourceCenters[lowValue + index].x, y: sourceCenters[lowValue + index].y, h: sourceCenters[lowValue + index].h },
+      to: { x: target.x, y: target.y, h: target.h },
       fill: target.fill,
       outline: target.outline,
     })),
@@ -697,7 +670,6 @@ function performSplit(blockId) {
   updateBudget();
   hiddenIds = new Set([low.id, high.id]);
   mirrorState.highlight = null;
-  autoFit();
   playSfx('split');
 
   fx = {
@@ -760,14 +732,14 @@ function performKnockOff(blockId) {
   const oneTargets = cellVisuals(one);
   const cells = [
     ...remainderTargets.map((target, index) => ({
-      from: { x: sourceCenters[index].x, y: sourceCenters[index].y },
-      to: { x: target.x, y: target.y },
+      from: { x: sourceCenters[index].x, y: sourceCenters[index].y, h: sourceCenters[index].h },
+      to: { x: target.x, y: target.y, h: target.h },
       fill: target.fill,
       outline: target.outline,
     })),
     ...oneTargets.map((target, index) => ({
-      from: { x: sourceCenters[remainderValue + index].x, y: sourceCenters[remainderValue + index].y },
-      to: { x: target.x, y: target.y },
+      from: { x: sourceCenters[remainderValue + index].x, y: sourceCenters[remainderValue + index].y, h: sourceCenters[remainderValue + index].h },
+      to: { x: target.x, y: target.y, h: target.h },
       fill: target.fill,
       outline: target.outline,
     })),
@@ -778,7 +750,6 @@ function performKnockOff(blockId) {
   updateBudget();
   hiddenIds = new Set([remainder.id, one.id]);
   mirrorState.highlight = null;
-  autoFit();
   playSfx('split');
 
   fx = {
@@ -810,7 +781,7 @@ function revealBlocks(ids, nowMs) {
 function handleHundredMade(block) {
   celebrateHundred = true;
   updateRecordText();
-  spawnConfetti(block.x, block.y, 160);
+  spawnConfetti(block.x, block.y, 160, particleHeight(block.value, 0.55));
   playSfx('fanfare');
   speakCelebration();
   pendingHundredDialog = true;
@@ -837,7 +808,14 @@ function finishFx(completed) {
     const block = findBlock(state, completed.resultId);
     if (!block) return;
     playSfx('pop');
-    spawnSparkleBurst(block.x, block.y, layoutFor(block.value).color, 15, Math.min(blockSize(block.value).width, blockSize(block.value).height) * 0.34);
+    spawnSparkleBurst(
+      block.x,
+      block.y,
+      layoutFor(block.value).color,
+      15,
+      Math.min(blockSize(block.value).width, blockSize(block.value).height) * 0.34,
+      particleHeight(block.value, 0.55),
+    );
     maybeUpdateBest(block.value);
     if (block.value === MAX_TOTAL) {
       handleHundredMade(block);
@@ -851,8 +829,8 @@ function finishFx(completed) {
     playSfx('pop');
     const low = findBlock(state, completed.lowId);
     const high = findBlock(state, completed.highId);
-    if (low) spawnSparkleBurst(low.x, low.y, layoutFor(low.value).color, 6, 24);
-    if (high) spawnSparkleBurst(high.x, high.y, layoutFor(high.value).color, 6, 24);
+    if (low) spawnSparkleBurst(low.x, low.y, layoutFor(low.value).color, 6, 24, particleHeight(low.value, 0.55));
+    if (high) spawnSparkleBurst(high.x, high.y, layoutFor(high.value).color, 6, 24, particleHeight(high.value, 0.55));
     speakSplit(completed.lowValue, completed.highValue);
   }
 }
@@ -899,13 +877,12 @@ function parkBlock(blockId) {
 
   selectedId = null;
   updateSelectionBar();
-  autoFit();
   lastInteractionAt = performance.now();
 }
 
 function resetGame() {
   pendingHundredDialog = false;
-  hideToast({ refit: false });
+  hideToast();
   for (const dialog of allDialogs) closeDialog(dialog);
   cancelCanvasGesture();
 
@@ -923,8 +900,6 @@ function resetGame() {
   stopVoice();
   updateBudget();
   updateRecordText();
-  userAdjustedView = false;
-  setFit(false);
 }
 
 /* ------------------------------------------------------------------ */
@@ -955,11 +930,14 @@ function releasePointer(pointerId) {
 function updateDraggedBlock(dragInfo, screenPoint) {
   const block = findBlock(state, dragInfo.blockId);
   if (!block) return;
-  const world = screenToWorld(camera, viewport, screenPoint);
+  // The pointer ray meets the mat; the block keeps the offset it was grabbed
+  // with, so it never jumps when the drag starts on its raised face.
+  const ground = screenToGround(camera, screenPoint);
+  if (!ground) return;
   const size = blockSize(block.value);
   const clamped = clampCenterToWorld(
-    world.x + dragInfo.grabScreenX / camera.zoom,
-    world.y + dragInfo.grabScreenY / camera.zoom,
+    ground.x + dragInfo.grabDx,
+    ground.y + dragInfo.grabDy,
     size.width,
     size.height,
   );
@@ -1018,44 +996,14 @@ function cancelCanvasGesture() {
     drag = null;
   }
   gesture = null;
-  pinch = null;
   backgroundPointers.clear();
   mirrorState.highlight = null;
 }
 
-function startPinch() {
-  const points = [...backgroundPointers.values()].slice(0, 2);
-  if (points.length < 2) return;
-  const midpoint = {
-    x: (points[0].x + points[1].x) / 2,
-    y: (points[0].y + points[1].y) / 2,
-  };
-  const distance = Math.max(24, Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y));
-  const start = { ...cameraGoal };
-  pinch = {
-    startZoom: start.zoom,
-    startDist: distance,
-    worldMid: screenToWorld(start, viewport, midpoint),
-  };
-  gesture = 'pinch';
-  userAdjustedView = true;
-  if (selectedId !== null) clearSelection();
-}
-
-function configurePanFromRemaining() {
-  const remaining = [...backgroundPointers.values()][0];
-  if (!remaining) {
-    gesture = null;
-    pinch = null;
-    return;
-  }
-  remaining.startX = remaining.x;
-  remaining.startY = remaining.y;
-  remaining.moved = true;
-  gesture = 'pan';
-  pinch = null;
-}
-
+/**
+ * The camera is fixed, so a background press only tracks an unfinished tap:
+ * letting go without moving clears the current selection.
+ */
 function handleBackgroundDown(event, point) {
   lastTap = null;
   if (backgroundPointers.size >= 2) return;
@@ -1067,8 +1015,6 @@ function handleBackgroundDown(event, point) {
     moved: false,
   });
   capturePointer(event.pointerId);
-  if (backgroundPointers.size === 2) startPinch();
-  else if (!gesture) gesture = 'pan';
 }
 
 function handlePointerDown(event) {
@@ -1079,23 +1025,17 @@ function handlePointerDown(event) {
   lastInteractionAt = performance.now();
   requestWakeLock();
 
-  // A gesture already in progress owns the canvas, except that a second
-  // background finger upgrades a one-finger pan into a pinch.
-  if (gesture === 'drag') return;
-  if (gesture === 'pan' || gesture === 'pinch') {
-    handleBackgroundDown(event, point);
-    return;
-  }
+  // A gesture already in progress owns the canvas.
   if (gesture !== null) return;
 
-  const world = screenToWorld(camera, viewport, point);
-  const hit = blockAtPoint(state.blocks, world, camera.zoom);
+  const hit = blockAtPoint3D(state.blocks, camera, point);
   if (hit) {
+    const ground = screenToGround(camera, point) ?? { x: hit.x, y: hit.y };
     drag = {
       pointerId: event.pointerId,
       blockId: hit.id,
-      grabScreenX: (hit.x - world.x) * camera.zoom,
-      grabScreenY: (hit.y - world.y) * camera.zoom,
+      grabDx: hit.x - ground.x,
+      grabDy: hit.y - ground.y,
       startScreen: { x: point.x, y: point.y },
       screen: { x: point.x, y: point.y },
       selectionAtDown: selectedId,
@@ -1136,41 +1076,10 @@ function handlePointerMove(event) {
 
   const pointer = backgroundPointers.get(event.pointerId);
   if (!pointer) return;
-  const previous = { x: pointer.x, y: pointer.y };
   pointer.x = point.x;
   pointer.y = point.y;
-
-  if (gesture === 'pinch' && pinch && backgroundPointers.size >= 2) {
-    const points = [...backgroundPointers.values()].slice(0, 2);
-    const midpoint = {
-      x: (points[0].x + points[1].x) / 2,
-      y: (points[0].y + points[1].y) / 2,
-    };
-    const distance = Math.max(24, Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y));
-    const limits = cameraLimits();
-    const zoom = Math.min(Math.max(pinch.startZoom * (distance / pinch.startDist), limits.minZoom), limits.maxZoom);
-    cameraGoal = clampCamera({
-      x: pinch.worldMid.x - (midpoint.x - viewport.width / 2) / zoom,
-      y: pinch.worldMid.y - (midpoint.y - viewport.height / 2) / zoom,
-      zoom,
-    }, limits);
-    userAdjustedView = true;
-    lastInteractionAt = performance.now();
-    return;
-  }
-
-  if (gesture === 'pan') {
-    const dx = pointer.x - previous.x;
-    const dy = pointer.y - previous.y;
-    const movedEnough = Math.hypot(pointer.x - pointer.startX, pointer.y - pointer.startY) > 7;
-    if (!movedEnough && !pointer.moved) return;
-    if (!pointer.moved) {
-      pointer.moved = true;
-      userAdjustedView = true;
-      if (selectedId !== null) clearSelection();
-    }
-    cameraGoal = panCamera(cameraGoal, viewport, dx, dy, cameraLimits());
-    lastInteractionAt = performance.now();
+  if (!pointer.moved && Math.hypot(point.x - pointer.startX, point.y - pointer.startY) > 7) {
+    pointer.moved = true;
   }
 }
 
@@ -1260,61 +1169,11 @@ function handlePointerEnd(event) {
 
   if (!backgroundPointers.has(event.pointerId)) return;
   const pointer = backgroundPointers.get(event.pointerId);
-
-  if (cancelled) {
-    backgroundPointers.delete(event.pointerId);
-    if (backgroundPointers.size === 0) {
-      gesture = null;
-      pinch = null;
-    } else if (backgroundPointers.size === 1) {
-      configurePanFromRemaining();
-    }
-    return;
+  backgroundPointers.delete(event.pointerId);
+  if (cancelled) return;
+  if (!pointer.moved && backgroundPointers.size === 0 && selectedId !== null) {
+    setSelection(null);
   }
-
-  if (gesture === 'pinch') {
-    backgroundPointers.delete(event.pointerId);
-    if (backgroundPointers.size === 1) configurePanFromRemaining();
-    else {
-      gesture = null;
-      pinch = null;
-    }
-    return;
-  }
-
-  if (gesture === 'pan') {
-    backgroundPointers.delete(event.pointerId);
-    if (backgroundPointers.size === 0) {
-      gesture = null;
-      if (!pointer.moved && selectedId !== null) {
-        setSelection(null);
-      }
-    }
-  }
-}
-
-function handleWheel(event) {
-  if (fx || anyDialogOpen()) return;
-  event.preventDefault();
-  lastInteractionAt = performance.now();
-  const point = canvasPoint(event);
-  const limits = cameraLimits();
-  const factor = Math.exp(-event.deltaY * 0.0015);
-  cameraGoal = zoomAtGoal(point, factor, limits);
-  userAdjustedView = true;
-}
-
-function zoomAtGoal(screenPoint, factor, limits) {
-  // Kept separate from camera.js's pure helper because the goal camera (not
-  // the still-gliding render camera) is what manual gestures should modify.
-  const nextZoom = Math.min(Math.max(cameraGoal.zoom * factor, limits.minZoom), limits.maxZoom);
-  const worldX = (screenPoint.x - viewport.width / 2) / cameraGoal.zoom + cameraGoal.x;
-  const worldY = (screenPoint.y - viewport.height / 2) / cameraGoal.zoom + cameraGoal.y;
-  return clampCamera({
-    x: worldX - (screenPoint.x - viewport.width / 2) / nextZoom,
-    y: worldY - (screenPoint.y - viewport.height / 2) / nextZoom,
-    zoom: nextZoom,
-  }, limits);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1333,37 +1192,6 @@ function shouldShowHint(nowMs) {
 }
 
 function update(dt, nowMs) {
-  // Camera glide.
-  if (cameraGoal) {
-    if (!camera) {
-      camera = { ...cameraGoal };
-    } else if (settings.reduceMotion) {
-      camera = { ...cameraGoal };
-    } else {
-      const factor = 1 - Math.exp(-dt * 9.5);
-      camera = lerpCamera(camera, cameraGoal, factor);
-      const close = Math.abs(camera.x - cameraGoal.x) < 0.25
-        && Math.abs(camera.y - cameraGoal.y) < 0.25
-        && Math.abs(camera.zoom - cameraGoal.zoom) < 0.0004;
-      if (close) camera = { ...cameraGoal };
-    }
-  }
-
-  // Edge auto-pan while carrying a block in a zoomed-in view.
-  if (drag && drag.moved && gesture === 'drag' && camera.zoom > fitZoom * 1.03) {
-    const edge = 58;
-    const speed = 600 * dt;
-    let dx = 0;
-    let dy = 0;
-    if (drag.screen.x < edge) dx += speed * (1 - drag.screen.x / edge);
-    else if (drag.screen.x > viewport.width - edge) dx -= speed * (1 - (viewport.width - drag.screen.x) / edge);
-    if (drag.screen.y < edge) dy += speed * (1 - drag.screen.y / edge);
-    else if (drag.screen.y > viewport.height - edge) dy -= speed * (1 - (viewport.height - drag.screen.y) / edge);
-    if (dx !== 0 || dy !== 0) {
-      cameraGoal = panCamera(cameraGoal, viewport, dx, dy, cameraLimits());
-    }
-  }
-
   // Active block animation.
   if (fx) {
     fx.elapsed += dt * 1000;
@@ -1399,10 +1227,9 @@ function update(dt, nowMs) {
 
 function draw(nowMs) {
   if (!camera) return;
-  renderScene(ctx, {
+  renderer3d.render({
     time: nowMs / 1000,
     viewport,
-    dpr: viewport.dpr,
     camera,
     blocks: state.blocks,
     hiddenIds,
@@ -1464,20 +1291,12 @@ async function requestWakeLock() {
 function cancelForResize() {
   cancelCanvasGesture();
   resizeCanvas();
-  userAdjustedView = false;
-  setFit(true);
 }
 
 function bindUI() {
   document.addEventListener('click', (event) => {
     const button = event.target.closest?.('button');
     if (button && !button.disabled) playSfx('tap');
-  });
-
-  btnFit.addEventListener('click', () => {
-    lastInteractionAt = performance.now();
-    userAdjustedView = false;
-    setFit(false);
   });
 
   btnSettings.addEventListener('click', openSettings);
@@ -1532,7 +1351,6 @@ function bindUI() {
 
   optMotion.addEventListener('change', () => {
     settings.reduceMotion = optMotion.checked;
-    if (settings.reduceMotion && cameraGoal) camera = { ...cameraGoal };
     saveProfile();
   });
 
@@ -1561,7 +1379,8 @@ function bindUI() {
   canvas.addEventListener('pointermove', handlePointerMove);
   canvas.addEventListener('pointerup', handlePointerEnd);
   canvas.addEventListener('pointercancel', handlePointerEnd);
-  canvas.addEventListener('wheel', handleWheel, { passive: false });
+  // The 3D camera is fixed, so wheel and pinch have no view to change.
+  canvas.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
   window.addEventListener('blur', cancelCanvasGesture);
@@ -1648,16 +1467,23 @@ function installDebugApi() {
       const blocks = state.blocks
         .filter((block) => !hiddenIds.has(block.id))
         .map((block) => {
-          const size = blockSize(block.value);
+          const layout = layoutFor(block.value);
+          const rect = blockScreenRect(block, camera);
           return {
             id: block.id,
             value: block.value,
             x: block.x,
             y: block.y,
             z: block.z,
-            screen: worldToScreen(camera, viewport, { x: block.x, y: block.y }),
-            screenWidth: size.width * camera.zoom,
-            screenHeight: size.height * camera.zoom,
+            screen: projectPoint(camera, { x: block.x, y: SCENE3D.feetLift, z: block.y }),
+            faceScreen: projectPoint(camera, {
+              x: block.x,
+              y: SCENE3D.feetLift + layout.height * 0.5,
+              z: block.y + SCENE3D.thickness / 2,
+            }),
+            screenRect: rect,
+            screenWidth: rect.maxX - rect.minX,
+            screenHeight: rect.maxY - rect.minY,
           };
         });
       return {
@@ -1667,13 +1493,18 @@ function installDebugApi() {
         hiddenIds: [...hiddenIds],
         mirror: {
           world: { x: MIRROR.x, y: MIRROR.y },
-          screen: worldToScreen(camera, viewport, { x: MIRROR.x, y: MIRROR.y }),
-          bottomScreen: worldToScreen(camera, viewport, { x: MIRROR.x, y: MIRROR_BOUNDS.maxY }),
+          screen: projectPoint(camera, { x: MIRROR.x, y: 200, z: MIRROR.y }),
+          bottomScreen: projectPoint(camera, { x: MIRROR.x, y: 0, z: MIRROR.y }),
         },
-        camera: { ...camera },
-        goal: { ...cameraGoal },
-        fitZoom,
-        zoom: camera.zoom,
+        camera: {
+          position: camera.position,
+          target: camera.target,
+          distance: camera.distance,
+          fovDeg: camera.fovDeg,
+          aspect: camera.aspect,
+          width: camera.width,
+          height: camera.height,
+        },
         viewport: { ...viewport },
         fx: fx ? { type: fx.type, kind: fx.kind ?? null, t: fx.t } : null,
         selectedId,
@@ -1684,7 +1515,6 @@ function installDebugApi() {
         hintAlpha,
         gesture,
         backgroundPointers: backgroundPointers.size,
-        pinching: Boolean(pinch),
         drag: drag ? { blockId: drag.blockId, moved: drag.moved } : null,
         particles: particles.length,
         splitButton: { visible: selectionBar.classList.contains('visible'), disabled: btnSplit.disabled, label: splitLabel.textContent },
@@ -1702,7 +1532,7 @@ function installDebugApi() {
 
       cancelCanvasGesture();
       stopVoice();
-      hideToast({ refit: false });
+      hideToast();
       fx = null;
       hiddenIds = new Set();
       particles = [];
@@ -1731,9 +1561,6 @@ function installDebugApi() {
 
       updateSelectionBar();
       updateBudget();
-      userAdjustedView = false;
-      setFit(true);
-      camera = { ...cameraGoal };
       lastInteractionAt = performance.now();
       return this.snapshot();
     },
@@ -1747,7 +1574,6 @@ function start() {
   resizeCanvas();
   syncSettingsUI();
   updateBudget();
-  setFit(true);
 
   bindUI();
   installDebugApi();
