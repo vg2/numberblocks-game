@@ -17,8 +17,12 @@ import { layoutFor } from './layouts.js';
 
 export const VIEW_3D = Object.freeze({
   fovDeg: 32,
-  /** Elevation above the mat: 90 would look straight down. */
-  pitchDeg: 50,
+  /**
+   * Elevation above the mat: 90 would look straight down and 0 would be level
+   * with the mat. A lower angle shows more of the characters' fronts and only
+   * a sliver of their tops.
+   */
+  pitchDeg: 30,
   near: 60,
   far: 40000,
   /** Tallest point in the whole-mat volume: a full One Hundred plus headroom. */

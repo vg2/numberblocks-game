@@ -70,8 +70,10 @@ test('the fixed camera is tight: backing it away is no longer needed and it does
     xs.push(p.x);
     ys.push(p.y);
   }
-  const touchesWidth = Math.min(...xs) - TABLET_PAD.left < 1 || (TABLET.width - TABLET_PAD.right) - Math.max(...xs) < 1;
-  const touchesHeight = Math.min(...ys) - TABLET_PAD.top < 1 || (TABLET.height - TABLET_PAD.bottom) - Math.max(...ys) < 1;
+  // The fit leaves a 0.2% safety margin, which is a couple of pixels on screen.
+  const slack = 4;
+  const touchesWidth = Math.min(...xs) - TABLET_PAD.left < slack || (TABLET.width - TABLET_PAD.right) - Math.max(...xs) < slack;
+  const touchesHeight = Math.min(...ys) - TABLET_PAD.top < slack || (TABLET.height - TABLET_PAD.bottom) - Math.max(...ys) < slack;
   assert.ok(touchesWidth || touchesHeight, 'volume fills at least one padded axis');
   // The camera looks down from the front and never rotates with yaw.
   assert.equal(cam.position.x, cam.target.x);

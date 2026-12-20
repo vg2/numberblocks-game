@@ -1554,6 +1554,7 @@ function installDebugApi() {
           target: camera.target,
           distance: camera.distance,
           fovDeg: camera.fovDeg,
+          pitchDeg: camera.pitchDeg,
           aspect: camera.aspect,
           width: camera.width,
           height: camera.height,
