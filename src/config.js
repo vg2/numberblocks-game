@@ -55,6 +55,30 @@ export const NUMBERLING = Object.freeze({
   lift: 0.6, // gap above the block as a multiple of fontSize (before bobbing)
 });
 
+/**
+ * Shared dimensions for the Three.js prototype. World (x, y) lies on the flat
+ * mat at 3D (X = x, Z = y); these describe how tall and deep a standing block
+ * is in 3D space.
+ */
+export const SCENE3D = Object.freeze({
+  /** Gap between the mat surface and the bottom row of cells. */
+  feetLift: CELL * 0.12,
+  /** Depth of the standing cube body toward the viewer. */
+  thickness: CELL * 0.52,
+  /** Face size of one body cube; the rest of the cell pitch is the gap. */
+  cellSize: CELL * 0.93,
+  /** How high a held block floats above the mat while dragging. */
+  dragLift: CELL * 0.34,
+});
+
+/** Dimensions of the standing 3D mirror built in render3d.js. */
+export const MIRROR_3D = Object.freeze({
+  standHeight: 78,
+  frameWidth: 332,
+  frameHeight: 334,
+  frameDepth: 30,
+});
+
 export const TIMING = Object.freeze({
   reflowMs: 480,
   copyMs: 620,

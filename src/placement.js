@@ -1,4 +1,5 @@
-import { CELL, MIRROR_BOUNDS, MIRROR_ZONE, NUMBERLING, WORLD } from './config.js';
+import { CELL, MIRROR_BOUNDS, MIRROR_ZONE, NUMBERLING, SCENE3D, WORLD } from './config.js';
+import { projectPoint } from './camera3d.js';
 import { layoutFor } from './layouts.js';
 
 /** Geometry helpers for block footprints, targets, and free-spot searches. */
@@ -221,6 +222,72 @@ export function contentBounds(blocks, pad = 34, mirrorBounds = MIRROR_BOUNDS) {
   }
 
   return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Screen-space bounding box (CSS pixels) of a block's standing 3D volume in
+ * the fixed camera view.
+ */
+export function blockScreenRect(block, cam) {
+  const layout = layoutFor(block.value);
+  const halfW = layout.width / 2;
+  const halfT = SCENE3D.thickness / 2;
+  const bottom = SCENE3D.feetLift;
+  const top = SCENE3D.feetLift + layout.rows * CELL;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const x of [block.x - halfW, block.x + halfW]) {
+    for (const y of [bottom, top]) {
+      for (const z of [block.y - halfT, block.y + halfT]) {
+        const point = projectPoint(cam, { x, y, z });
+        if (point.x < minX) minX = point.x;
+        if (point.x > maxX) maxX = point.x;
+        if (point.y < minY) minY = point.y;
+        if (point.y > maxY) maxY = point.y;
+      }
+    }
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * The block under a screen point in the fixed 3D view. Blocks nearer the
+ * viewer (larger world y, which is floor depth) sit in front of blocks behind
+ * them, so they win when projections overlap. Small blocks are padded out to
+ * at least `minScreenHit` CSS pixels so they stay easy to touch.
+ */
+export function blockAtPoint3D(blocks, cam, screenPoint, minScreenHit = 58) {
+  let best = null;
+  let bestY = -Infinity;
+  let bestZ = -Infinity;
+  let bestDistance = Infinity;
+
+  for (const block of blocks) {
+    const rect = blockScreenRect(block, cam);
+    const extraX = Math.max(0, (minScreenHit - (rect.maxX - rect.minX)) / 2);
+    const extraY = Math.max(0, (minScreenHit - (rect.maxY - rect.minY)) / 2);
+    const inside = screenPoint.x >= rect.minX - extraX && screenPoint.x <= rect.maxX + extraX
+      && screenPoint.y >= rect.minY - extraY && screenPoint.y <= rect.maxY + extraY;
+    if (!inside) continue;
+
+    const distance = Math.hypot(
+      screenPoint.x - (rect.minX + rect.maxX) / 2,
+      screenPoint.y - (rect.minY + rect.maxY) / 2,
+    );
+    const inFront = block.y > bestY + 1e-6;
+    const sameDepth = Math.abs(block.y - bestY) <= 1e-6;
+    const higher = block.z > bestZ + 1e-6;
+    const sameLayer = Math.abs(block.z - bestZ) <= 1e-6;
+    if (inFront || (sameDepth && (higher || (sameLayer && distance < bestDistance)))) {
+      best = block;
+      bestY = block.y;
+      bestZ = block.z;
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 /** The topmost block under a world point, with a minimum screen hit size. */
