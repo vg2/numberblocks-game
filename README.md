@@ -2,9 +2,9 @@
 
 A small, private, offline-capable touch game made for a 10-inch Android tablet. Start with Numberblock One, copy blocks at the magic mirror, merge any two blocks by dropping one on another, split blocks in half, or knock one block off with a double-tap to make room. The whole mat holds **100 unit blocks**, so the journey ends when every piece has been merged into **One Hundred**.
 
-Everything is plain HTML, CSS, and JavaScript with no build step, accounts, analytics, or network requests at runtime. All artwork is drawn in code and all sounds and voices are synthesised at runtime.
+Everything is plain HTML, CSS, and JavaScript (plus locally vendored Three.js) with no build step, accounts, or analytics; the only network requests fetch the game's own files, including optional PWA update checks. All artwork is generated in code and all sounds and voices are synthesised at runtime. The full technical specification is in [`spec.md`](./spec.md).
 
-> **3D prototype branch (`feat/3d-threejs-prototype`):** this branch renders the game in 3D with [Three.js](https://threejs.org/) r187, vendored locally under `vendor/three/` (MIT licence). Characters are extruded rounded-cube blocks standing on a 3D mat with a 3D magic mirror, viewed from one fixed angle by an auto-framing camera that sits close when there are few blocks and glides back as more arrive (no manual pan, pinch, orbit, or zoom). Gameplay, rules, layouts, audio, voices, HUD, dialogs, settings, and offline support are unchanged. See [3D prototype](#3d-prototype) below. The original Canvas 2D renderer (`src/render.js`) is kept and still supplies the face artwork.
+> **3D renderer:** the game renders in 3D with [Three.js](https://threejs.org/) r187, vendored locally under `vendor/three/` (MIT licence). Characters are extruded rounded-cube blocks standing on a 3D mat with a 3D magic mirror, viewed from one fixed 30° angle by an auto-framing camera that sits close when there are few blocks and glides back as more arrive (no manual pan, pinch, orbit, or zoom). Gameplay, rules, layouts, audio, voices, HUD, dialogs, settings, and offline support are shared with the original 2D version. See [3D prototype](#3d-prototype) below. The original Canvas 2D renderer (`src/render.js`) is kept and still supplies the face artwork.
 
 ## Run it
 
@@ -114,19 +114,21 @@ After editing, run `npm test` to check the table is valid. No other file needs c
 ## Project map
 
 ```text
-index.html                 page structure, HUD, dialogs, inline icons
+index.html                 page structure, HUD, dialogs, inline icons, import map
 styles.css                 responsive tablet-first styling and dialogs
 serve.py                   no-cache static server bound to 0.0.0.0:8765
 manifest.webmanifest       PWA metadata and icons
 sw.js                      network-first offline cache, file fingerprints, update check/apply messages
+spec.md                    full technical specification
 icons/                     generated app icons
+vendor/three/              vendored Three.js r187 + RoundedBoxGeometry + MIT licence
 src/
   config.js                mat size, mirror geometry, 3D block dimensions, timings, limit 100
   layout-overrides.js      <-- custom number layouts go here
   layouts.js               show layouts/colours for 1-20, portrait 21-100 generator, validation
   rules.js                 pure copy/merge/split/budget rules
   placement.js             footprints, targets, free-spot searches, 2D + 3D hit-testing
-  camera.js                original 2D fit, pan, zoom, world/screen transforms (kept for the 2D renderer)
+  camera.js                original 2D fit, pan, zoom, world/screen transforms (kept for tests/reference)
   camera3d.js              auto-framing 3D camera: fit content, glide maths, project, screen-to-mat ray
   render.js                original Canvas 2D renderer; its face artwork is reused in 3D
   render3d.js              Three.js scene: mat, mirror, standing blocks, faces, fx, particles
@@ -145,8 +147,8 @@ tests/                     Node tests for layouts, rules, placement, 2D/3D camer
 
 - **State is pure where it matters.** `rules.js` owns all copy, merge, split, and budget decisions and is tested independently of the DOM. The browser layer only decides where things go and how they animate.
 - **Budget is a conservation law.** `totalValue(blocks) <= 100` always; merging and splitting conserve the total, copying adds exactly the copied value.
-- **Camera.** The 3D prototype keeps one viewing angle: the camera looks down at the mat from 30° above horizontal with a 32° field of view, so character fronts and faces are mostly square-on with just a sliver of cube tops showing. Pitch, field of view, and yaw never change; only the target and distance move, auto-framing the content. `camera3d.js` builds a 3D bounding box around the standing mirror and every block (plus numberling headroom), adds breathing-room margin, and finds the closest camera distance and target that frame all eight corners inside the HUD (and visible toast) padding. The result is close in for a lone One and progressively further back as blocks spread out. After every action the camera glides toward the new framing (snapping under Reduce Motion), pauses while a block is held so the mat does not slide under the pointer, and refits immediately on window resize or reset. The 2D camera module and Fit button are not wired up on this branch.
-- **Touch.** Pointer Events handle mouse, pen, and Android touch. One finger drags a block; extra fingers are ignored during a drag. On the background, one finger pans and two fingers pinch-zoom. Hit areas are at least 58 CSS pixels in screen space, even when zoomed out. A single tap selects or deselects immediately. If a second tap lands on the same block within 400 ms, it knocks one block off; two taps further apart than that stay separate select/deselect taps. The window is `TIMING.doubleTapMs` in `src/config.js`. The page disables browser scrolling, zooming, text selection, and long-press menus.
+- **Camera.** The 3D renderer keeps one viewing angle: the camera looks down at the mat from 30° above horizontal with a 32° field of view, so character fronts and faces are mostly square-on with just a sliver of cube tops showing. Pitch, field of view, and yaw never change; only the target and distance move, auto-framing the content. `camera3d.js` builds a 3D bounding box around the standing mirror and every block (plus numberling headroom), adds breathing-room margin, and finds the closest camera distance and target that frame all eight corners inside the HUD (and visible toast) padding. The result is close in for a lone One and progressively further back as blocks spread out. After every action the camera glides toward the new framing (snapping under Reduce Motion), pauses while a block is held so the mat does not slide under the pointer, and refits immediately on window resize or reset. The 2D camera module and the Fit button are not wired up in the 3D renderer.
+- **Touch.** Pointer Events handle mouse, pen, and Android touch. One finger drags a block; extra fingers are ignored during a drag. Background touches do not pan or zoom; a background tap clears the selection. Hit areas are at least 58 CSS pixels in screen space, even for tiny blocks. A single tap selects or deselects immediately. If a second tap lands on the same block within 400 ms, it knocks one block off; two taps further apart than that stay separate select/deselect taps. The window is `TIMING.doubleTapMs` in `src/config.js`. The page disables browser scrolling, zooming, text selection, and long-press menus.
 - **Density.** Because the mat is capped at 100 unit cells, the worst case is 100 Ones or one 100 Block. The placement solver uses a quarter-cell grid around the desired spot; 100 Ones placed in a test took well under a second, and the camera frames all of them.
 
 ## Voices and sound
@@ -170,7 +172,7 @@ This is a private, non-commercial fan-made toy with original code-drawn art and 
 
 ## 3D prototype
 
-This branch swaps the rendering and pointer-camera layer for Three.js while leaving the game logic untouched:
+The 3D renderer swaps the rendering and pointer-camera layer for Three.js while leaving the game logic untouched:
 
 - **World mapping.** Mat world `(x, y)` becomes the floor at 3D `(X = x, Z = y)`; `Y` points up. A block at `(x, y)` stands upright on the mat at that floor point, with its cells as rounded cubes (extruded toward the viewer) stacked in the layout's shape. World placement, merging, mirror targeting, and budget rules still run on the same 2D coordinates as before, so `rules.js` and `layouts.js` are unchanged.
 - **Characters.** Each body cell is a `RoundedBoxGeometry` cube in its layout colour; outlined cells (the white/red ten-block, pale tens-family cells, and so on) get a slightly larger outline cube behind a protruding fill cube, so the border shows on the front and edges. Faces are redrawn from the shared 2D face artwork onto transparent texture planes in front of the blocks, so blinks, happy pops, and One/Hundred's special eyes work as before. Arms, hands, and feet are simple 3D capsules/spheres, and black numberlings are sprites hovering above each block.
@@ -190,11 +192,11 @@ This branch swaps the rendering and pointer-camera layer for Three.js while leav
 - Override parsing for uniform `color`, default show colours, multi-colour `palette`/`accent`, precedence, invalid fallback, cell-count validation, and face-anchor fallback
 - Copy limits including exact budget boundaries, 100 not copyable, merge, split and knock-off conservation, the `n - 1` plus `1` rule for every n from 2 to 100, One refusing to be knocked off, and the no-dead-end property across randomised play sequences
 - Placement: mirror targeting, merge targeting, free-spot search around the mirror and other blocks, tall/large blocks on a crowded mat, minimum touch hit size, numberling headroom in camera bounds, and default spacing that keeps numberlings clear when blocks are stacked
-- Camera framing across tablet, phone, desktop, and portrait viewports; pan, pinch-around-point, clamping (original 2D camera)
+- Legacy 2D camera: framing across tablet, phone, desktop, and portrait viewports; pan, pinch-around-point, clamping (kept for reference, not wired to the UI)
 - 3D camera framing: whole play volume framed inside HUD padding on tablet, desktop, and portrait viewports; tight fit and constant orientation; screen-to-mat round trip; ray direction; and 100 blocks staying on screen anywhere in the world
 - 3D auto-framing: content volume wraps mirror, blocks, and numberling headroom with margin; camera sits close for one block and backs away for spread-out blocks and One Hundred; every block stays inside padded bounds on landscape and portrait viewports; toast padding backs the camera out; `lerpCamera3D` blends target and distance and always returns a finite, fixed-pitch camera
 - 3D hit-testing: face/mat hits and misses, nearer-viewer priority when projections overlap, and minimum touch size on a small viewport
 - Update button presentation: hidden in browser tabs when idle, shown when an update is ready, always shown in the installed PWA, busy/highlight states for checking and updating, and hidden when service workers are unsupported; sane check timings
 - Number names and phoneme tables for all numbers 1–100
 
-The browser flows were exercised in headless Chromium with mouse and emulated touch: copy at the mirror, merge, select/split, double-tap knock-off, refusal over budget with toast, making One Hundred with confetti and dialog, a 12-block gallery, touch drag with DPR 2, the camera gliding to and settling on its auto-fit goal after actions, zooming out for a gallery or One Hundred and back in for a single One, fixed 30° pitch/yaw, offline reload served from the service-worker cache, and the PWA update flow against a local copy of the site — fingerprint baseline in the cache, tap-to-check "up to date" toast, change detection, highlighted update button, cache refresh and reload into the changed version, refreshed baseline afterwards, a friendly offline-check toast, a failed apply leaving the old page and cache untouched with retry working, and a browser tab discovering an update on its own silent check then hiding the button again. The original 2D flows above were verified on `main`. The remaining validation is real-device playtesting: GPU performance on the tablet, finger feel, tap timing tolerance, audio loudness, and how your son actually uses it.
+The browser flows were exercised in headless Chromium with mouse and emulated touch: copy at the mirror, merge, select/split, double-tap knock-off, refusal over budget with toast, making One Hundred with confetti and dialog, a 12-block gallery, touch drag with DPR 2, the camera gliding to and settling on its auto-fit goal after actions, zooming out for a gallery or One Hundred and back in for a single One, fixed 30° pitch/yaw, offline reload served from the service-worker cache, and the PWA update flow against a local copy of the site — fingerprint baseline in the cache, tap-to-check "up to date" toast, change detection, highlighted update button, cache refresh and reload into the changed version, refreshed baseline afterwards, a friendly offline-check toast, a failed apply leaving the old page and cache untouched with retry working, and a browser tab discovering an update on its own silent check then hiding the button again. The original 2D flows above were verified on the earlier 2D build before the 3D renderer replaced it. The remaining validation is real-device playtesting: GPU performance on the tablet, finger feel, tap timing tolerance, audio loudness, real installed-PWA update behaviour, and how your son actually uses it.

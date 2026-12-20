@@ -1,9 +1,9 @@
 # Magic Mirror Numbers — Game Specification
 
-**Status:** Implemented, version 1.0.0  
-**Spec date:** 2026-12-19  
+**Status:** Implemented on `main`, version 1.1.0 (3D Three.js renderer, auto-framing camera, installed-PWA updates)  
+**Spec date:** 2026-12-20  
 **Primary target:** 10-inch Android tablet, landscape, touch input, Chrome  
-**Project:** Private, non-commercial fan game inspired by BBC *Numberblocks*. All artwork is drawn in code and all sounds/voices are synthesised at runtime; no BBC images, video, fonts, music, or voice clips are included.
+**Project:** Private, non-commercial fan game inspired by BBC *Numberblocks*. All artwork is drawn in code (2D face artwork, 3D geometry, canvas textures) and all sounds/voices are synthesised at runtime; no BBC images, video, fonts, music, or voice clips are included.
 
 ---
 
@@ -19,7 +19,9 @@ Magic Mirror Numbers is a single-screen, open-ended number sandbox for young chi
 
 The mat holds **100 unit blocks in total**. Copying is the only action that increases the mat total; merging, splitting and knocking one off conserve it. The game has no timer, score, losing condition, or failure state. The headline milestone is building a single block worth **100**.
 
-Everything runs client-side: plain HTML, CSS, and JavaScript modules, Canvas 2D, Web Audio, Pointer Events, and `localStorage`. There are no runtime dependencies, no build step, no backend, no accounts, and no analytics.
+The game is rendered in 3D with Three.js r187, vendored locally under `vendor/three/` (MIT licence, loaded through an import map in `index.html`) and drawn with WebGL. Characters are extruded rounded-cube blocks standing on a 3D mat with a 3D magic mirror, viewed from one fixed 30° angle by an auto-framing camera that sits close for a few blocks and glides back as more arrive. There is no manual pan, zoom, or orbit. The original Canvas 2D renderer (`src/render.js`) is kept and still supplies all face artwork as textures.
+
+Everything runs client-side: plain HTML, CSS, and JavaScript modules, WebGL via the vendored Three.js files, Web Audio, Pointer Events, `localStorage`, and a service worker. There is no build step, no backend, no accounts, and no analytics. The only network requests are same-origin fetches of the game's own files, including the update checks made by the service worker.
 
 ---
 
@@ -28,14 +30,18 @@ Everything runs client-side: plain HTML, CSS, and JavaScript modules, Canvas 2D,
 | Term | Meaning |
 |---|---|
 | **Unit / cell** | One square block. Every Numberblock of value `n` is made of `n` cells. |
-| **Block / character** | A Numberblock in play: `{ id, value, x, y, z }`. Its appearance comes from `layoutFor(value)`. |
+| **Block / character** | A Numberblock in play: `{ id, value, x, y, z }`. Its appearance comes from `layoutFor(value)`. World `(x, y)` is also the floor point `(X = x, Z = y)` where the character stands in 3D; `z` is the stacking order (higher `z` = brought to front more recently). |
 | **Mat total** | Sum of `value` across every block currently in play. Always between 1 and 100. |
-| **Mirror** | Fixed standing mirror near the top of the world; its drop zone copies blocks. |
-| **Mirror zone** | The mirror's visual bounds expanded by 46 world pixels on every side. |
-| **Numberling** | Floating black numeral hovering above every character. |
+| **Mirror** | Standing 3D mirror at the back of the mat (floor centre `MIRROR.x, MIRROR.y`); its drop zone copies blocks. |
+| **Mirror zone** | The mirror's 2D visual bounds expanded by 46 world pixels on every side (world coordinates still drive the copy drop target). |
+| **Numberling** | Floating black numeral sprite hovering above every character. |
 | **Accent colour** | Secondary character colour used for limbs, hands and sparkle bursts (`layout.color`). |
 | **Reflow animation** | Transient cell-by-cell flying animation used by merge, split and knock-off. |
 | **fx** | The single active action animation. While `fx` exists, canvas input is locked. |
+| **Mat / floor plane** | World `(x, y)` maps to the horizontal floor at 3D `(X = x, Z = y)` with `Y` pointing up; the mat surface is `Y = 0`. |
+| **Auto-framing camera** | The fixed-orientation 3D camera (30° elevation, 32° FOV, no yaw) that refits and glides to frame the mirror and every block. |
+| **Update button** | HUD circular-arrows button (`#btnUpdate`) shown in place of the install button in the installed PWA (or whenever an update is ready), which checks for and applies new deployments. |
+| **Fingerprint baseline** | SHA-256 hashes of the small app files stored by the service worker next to its offline cache, used to detect deployed changes without version bumps. |
 
 ---
 
@@ -45,18 +51,20 @@ Everything runs client-side: plain HTML, CSS, and JavaScript modules, Canvas 2D,
 
 ```bash
 npm start   # python3 serve.py  -> http://0.0.0.0:8765
-npm test    # node --test      -> 69 tests
+npm test    # node --test      -> 88 tests
 ```
 
 - `serve.py` is a zero-dependency Python 3 threaded static server. Defaults: `--bind 0.0.0.0`, `--port 8765`. It sends `Cache-Control: no-store, max-age=0`, `Pragma: no-cache`, and `Expires: 0` so refreshes always load current files.
-- `package.json` has no dependencies. `"type": "module"` lets Node load the browser ES modules directly in tests.
+- `package.json` has no npm dependencies. `"type": "module"` lets Node load the browser ES modules directly in tests.
+- Three.js r187 is vendored as static files in `vendor/three/` (`three.module.js`, `three.core.js`, `addons/geometries/RoundedBoxGeometry.js`, `LICENSE`) and resolved with an import map (`"three": "./vendor/three/three.module.js"`, `"three/addons/": "./vendor/three/addons/"`) placed before the module script in `index.html`.
 - Node 20 or newer is recommended for the built-in test runner.
 - The currently running instance is reachable over the tailnet at `http://100.64.71.76:8765` (environment-specific address).
 
 ### Platform requirements
 
-- A modern browser with Pointer Events, Canvas 2D, Web Audio, and `<dialog>` (Chrome/Chromium on Android is the primary target).
-- Service-worker offline support, installability, and fullscreen PWA behaviour require HTTPS or `localhost`. Plain HTTP on a LAN/tailnet IP still plays fully, but does not register the service worker.
+- A modern browser with WebGL, import maps, Pointer Events, Canvas 2D (for face textures and canvas-drawn sprites), Web Audio, and `<dialog>` (Chrome/Chromium on Android is the primary target).
+- Service-worker offline support, installability, update checks, and fullscreen PWA behaviour require HTTPS or `localhost`. Plain HTTP on a LAN/tailnet IP still plays fully, but does not register the service worker, so the update button stays hidden there.
+- Debug/test URLs: `?debug` enables the debug API and skips the service worker; `?debug&sw` enables both; `?nosw` always skips the service worker.
 
 ---
 
@@ -120,14 +128,14 @@ A randomised property test verifies that for every generated state (copies, merg
 - Copy is allowed when `total + value ≤ 100`. It is allowed when the result is exactly 100.
 - A block of value 100 can never be copied because any copy would total 200; the budget refusal is shown.
 - On success:
-  - The original block keeps its `id` and moves to the left-hand slot below the mirror.
-  - The twin gets a new id and starts on the right-hand slot below the mirror. It visually emerges from the mirror.
+  - The original block keeps its `id` and moves to the left-hand slot in front of the mirror (world `y = MIRROR_BOUNDS.maxY + 60 + height/2`).
+  - The twin gets a new id and starts on the right-hand slot in front of the mirror. It visually emerges from the mirror and arcs over to its slot.
   - Both slots are chosen with `findFreeSpot`; the twin ignores the original block (which is currently at the mirror) and treats the original's new slot as occupied.
   - The copy animation locks input until it finishes.
 - On refusal:
   - The block is parked at its nearest free spot outside the mirror zone.
   - The mirror gets an amber denied tint and shake (shake skipped under Reduce Motion), and the `deny` sound effect plays.
-  - Selection and toolbar are cleared; the camera refits.
+  - Selection and toolbar are cleared; the camera refits (glides out to keep the refusal toast clear).
   - A toast explains the refusal for 4.2 seconds. Exact messages:
     - `n = 100`: “One Hundred is already the biggest block of all!”
     - `total ≥ 100` (and `n < 100`): “The mat is full — it already holds 100 blocks. Merge your blocks to make One Hundred, or start again.”
@@ -180,15 +188,15 @@ The HUD reset button opens a confirmation dialog: “Start again from One?” wi
 4. Resets state to the single One at `(1080, 770)` with total 1.
 5. Clears mirror highlights/flash/shake, `celebrateHundred`, idle hint progress and `lastTap`.
 6. Updates the budget HUD and record text.
-7. Smoothly refits the camera (snaps under Reduce Motion).
+7. Requests an auto-fit so the camera glides back to the single One and mirror (snaps under Reduce Motion).
 8. Keeps `bestValue`, settings, and `seenHelp`.
 
 Pressing **Keep playing**, Escape, or clicking the backdrop closes the reset dialog without changing state.
 
 ### 4.10 Selection
 
-- A single tap on a block selects it; tapping it again after the double-tap window (or on an already selected block as a separate tap) deselects it. Tapping empty background, starting a background pan/pinch, pressing Escape, opening any dialog, or completing any action also clears selection.
-- Selecting a block **never moves the camera**. This keeps the second tap of a double-tap on the same screen position and avoids motion on every tap.
+- A single tap on a block selects it; tapping it again after the double-tap window (or on an already selected block as a separate tap) deselects it. Tapping empty background, pressing Escape, opening any dialog, or completing any action also clears selection.
+- Selecting a block does not request a camera fit, so it never starts a camera move. (If a glide from a previous action is still in progress, selecting does not stop it, but the block's larger touch target keeps the second tap on the same block.) Starting to drag a block freezes any glide so the mat under the pointer stays still.
 - The bottom selection bar shows one button:
   - For `n ≥ 2`: “Split `n` into `floor(n/2)` + `ceil(n/2)`” — enabled unless an animation/drag is active.
   - For `n = 1`: disabled button reading “One can't split”.
@@ -203,33 +211,33 @@ Pressing **Keep playing**, Escape, or clicking the backdrop closes the reset dia
 - Input uses Pointer Events on the full-screen canvas plus ordinary DOM controls for HUD, toolbar, settings and dialogs.
 - Pointer Type can be touch, pen, or mouse. Mouse primary button only (`button === 0`).
 - `touch-action: none` on the canvas, plus page CSS `overflow: hidden`, fixed body positioning, `overscroll-behavior: none`, disabled user selection and touch callout, and `contextmenu` prevention.
-- Active gesture is one of `null`, `'drag'`, `'pan'`, or `'pinch'`.
+- Active gesture is `null` or `'drag'`. There is no pan, pinch, or manual zoom gesture. Background presses are tracked in `backgroundPointers` only to recognise a background tap.
 - While `fx` is active or any dialog is open, canvas `pointerdown` is ignored. The HUD/toolbar remain visually present; toolbar Split is disabled during animation.
 - Active pointer IDs are captured on the canvas. On `window.blur` or tab hidden, any gesture is cancelled and a dragged block returns to its pre-drag position/z.
 
 ### 5.2 Hit testing and picking a block
 
-- On `pointerdown`, the screen point is converted to world coordinates with the current camera.
-- `blockAtPoint` checks every block's footprint rectangle:
-  - inflated by at least 8 world px;
-  - additionally inflated so the screen-space hit area is at least **58 CSS px** on the smaller axis, even when zoomed out far (`extra = max(0, (58 / camera.zoom − min(width, height)) / 2)`).
-- The topmost block by `z` wins; if z values tie, the block with the nearest centre wins.
+- On `pointerdown`, `blockAtPoint3D(state.blocks, camera, screenPoint, 58)` hit-tests in screen space with the currently rendered camera.
+- For each block it projects the eight corners of the block's upright 3D bounding box — `x ± width/2`, `Y` from `SCENE3D.feetLift` to `SCENE3D.feetLift + rows × CELL`, `Z = y ± SCENE3D.thickness/2` — and takes the screen-space bounding rectangle (`blockScreenRect`).
+- That rectangle is padded symmetrically so both screen dimensions are at least **58 CSS px**, even when zoomed out far or on a small viewport.
+- Candidates are ranked by the block nearest the viewer: largest world `y` (floor depth) wins because it is drawn in front; ties go to higher `z`; remaining ties go to the block whose projected centre is nearest the pointer.
+- Empty mat or background hits nothing.
 
 ### 5.3 Dragging a block
 
-1. Pointer down on a hit block starts a pending drag. The block's live position, z, and the current selection are recorded; the block is drawn lifted immediately. The camera does not move.
+1. Pointer down on a hit block starts a pending drag. The pointer ray is intersected with the mat (`screenToGround(camera, point)` → floor world `{ x, y }`), and the grab offset `grabDx = hit.x − ground.x`, `grabDy = hit.y − ground.y` is recorded. The block's live position, z, and the current selection are recorded; the block is drawn lifted (`SCENE3D.dragLift = 0.34 × CELL`) with scale 1.055 and a surprised face immediately. Any camera glide in progress pauses while the block is held.
 2. Movement below **7 CSS px** from the start point is ignored (a tap).
 3. Once movement reaches 7 CSS px:
    - `drag.moved = true`, last-tap history is cleared, the block is brought to front (`z = nextZ`), and if a different block was selected the toolbar switches to the dragged block.
-   - The block centre follows the pointer while preserving the screen-pixel grab offset computed at pointer-down, so it stays under the finger even if the camera is still gliding.
-   - Its centre is clamped to the world with `WORLD.margin = 26`: the whole footprint stays inside `[26, width−26] × [26, height−26]`.
-4. Every move recomputes the current drop target (section 5.5).
+   - The block's floor anchor follows the pointer's mat intersection plus the preserved grab offset (`ground + (grabDx, grabDy)`), so the block does not jump when picked up by its raised face and stays under the finger even if a pending glide resumes.
+   - Its centre is clamped to the world with `WORLD.margin = 26`: the whole 2D footprint stays inside `[26, width−26] × [26, height−26]`.
+4. Every move recomputes the current drop target (section 5.5) from the block's floor-space `(x, y)`.
 5. On release (or pointer cancel):
    - `pointercancel` restores the block's origin position/z and previous selection; no action is performed.
    - On `pointerup`, the position/targets are recomputed from the release point.
    - Mirror drop → copy attempt (success or refusal).
    - Else merge target → merge.
-   - Else → park at the nearest free spot; selection clears; camera auto-fits.
+   - Else → park at the nearest free spot; selection clears; camera requests an auto-fit and glides to frame the result.
 6. Extra fingers during a block drag are ignored. If a drag is cancelled by blur/visibility/resize/dialog opening, the block returns to its origin.
 
 ### 5.4 Tapping and double-tapping
@@ -259,27 +267,25 @@ This means a tall block whose centre is on another block below the mirror merges
 
 Visual target feedback while dragging:
 
-- Mirror target → mirror glows gold with sparkles and a plus sign; if copy budget is insufficient, the mirror glows amber instead.
-- Merge target → target block gets a teal pulsing outline and scales up by 3.5%.
-- No target → no ring.
+- Mirror target → mirror glows gold with a halo ring, orbiting sparkles, a yellow glass tint and a plus sign; if the copy budget is insufficient, the mirror glows amber instead.
+- Merge target → target block gets a teal pulsing frame plane in front of it and scales up by 3.5%.
+- Selected block → amber pulsing frame plane and a small sparkle.
+- No target → no frame.
 
 ### 5.6 Background navigation
 
-- **One finger on empty background** starts a pan after 7 CSS px total movement. Pan moves `cameraGoal` opposite the finger delta (`x −= dx / zoom`, `y −= dy / zoom`), clamped to world centre bounds. Panning clears any selection. A background tap without movement deselects.
-- **Two fingers on empty background** start a pinch. The midpoint and distance between the two pointers are captured at pinch start. On movement:
-  - `zoom = clamp(startZoom × currentDistance / startDistance, fitZoom, maxZoom)`;
-  - the world point that was under the starting midpoint stays under the current midpoint, then the camera is clamped.
-  - Pinch clears selection and sets manual-view mode.
-- If one finger lifts during a pinch, the remaining finger continues as a pan with movement already flagged.
-- A third background finger is ignored while two are tracked.
-- **Mouse wheel** zooms around the cursor with factor `exp(−deltaY × 0.0015)`, clamped to the same limits. Wheel is ignored during `fx` or while a dialog is open.
-- Manual panning and zooming set `userAdjustedView = true`. Selection changes and hints do not alter the camera. The next game action, the **Fit view** button, a reset, or a window resize returns to automatic fit. Toast show/hide can also re-fit when in auto mode.
+The 3D camera has no manual controls: no pan, pinch, zoom, or orbit. The view is fully managed by the auto-framing camera (section 6).
+
+- **One finger on empty background** only tracks a tap. Releasing after less than 7 CSS px clears the selection; moving further does nothing (no pan). A second background finger is ignored.
+- **Two-finger pinch** and **mouse wheel** do nothing; the wheel listener only calls `preventDefault()` so the page never scrolls or browser-zooms over the canvas.
+- Selection changes and hints never trigger a camera fit.
 
 ### 5.7 HUD and toolbar controls
 
 | Control | Location | Behaviour |
 |---|---|---|
-| **Fit view** | HUD top right, crosshair icon | Sets auto-fit mode and smoothly fits mirror + blocks + numberling headroom + padding. |
+| **Update** | HUD top right, teal circular-arrows icon (`#btnUpdate`), in the install button's slot | Shown in the installed (standalone) PWA and whenever an update is ready. Tap when idle: check for updates now, and if one is found refresh the cache and reload immediately; tap when highlighted: apply the update. See section 11.3. |
+| **Install app** | HUD top right, download-tray icon (`#btnInstall`) | Shown when the browser fires `beforeinstallprompt` (or on iOS with Share-sheet guidance). Hidden in the installed app and after installing. |
 | **Settings** | HUD top right, sliders icon | Opens the Settings dialog (voices, sound effects, numberlings, reduce motion, record, How to play). |
 | **Start again** | HUD top right, orange reset icon | Opens confirmation dialog. |
 | **Split / selection bar** | Bottom-centre pill, visible only when a block is selected | Describes and triggers halving; disabled for One or while locked. |
@@ -298,26 +304,29 @@ All enabled HTML buttons play a short `tap` sound effect on click. Dialogs can b
 - **Escape** when no dialog is open: cancels an active drag or clears selection. Dialogs handle Escape natively.
 - **Any keydown or pointerdown** unlocks/resumes the shared `AudioContext` on first use.
 - **Screen Wake Lock:** `navigator.wakeLock.request('screen')` is attempted on load, on first canvas pointerdown, and when returning to a visible tab. Unsupported or denied requests are ignored.
-- **Tab hidden:** active canvas gestures are cancelled; when visible again, the frame timestamp is reset to avoid a large `dt`.
-- **Window resize / orientationchange / visualViewport resize:** active gestures are cancelled, canvas backing store is resized (DPR capped at 2), and the camera snaps to a fresh auto-fit.
+- **Tab hidden:** active canvas gestures are cancelled; when visible again, the frame timestamp is reset to avoid a large `dt`, and the update manager runs a silent update check if at least 60 s have passed since the last check.
+- **Window resize / orientationchange / visualViewport resize:** active gestures are cancelled, the renderer resizes its backing store to `cssSize × min(2, DPR)` on the next frame, and the camera snaps to a fresh auto-fit for the new viewport and HUD padding.
 - **Frame loop:** `requestAnimationFrame`; `dt` is capped at 50 ms. Rendering continues behind open dialogs.
 
 ### 5.9 Feedback events summary
 
 | Event | Visual | Sound | Voice | Other |
 |---|---|---|---|---|
-| Select block | Amber pulsing ring + sparkle; toolbar slides up | `select` | — | Camera stays still |
-| Deselect block | Ring/toolbar disappear | `deselect` | — | — |
+| Select block | Amber pulsing frame plane + sparkle; toolbar slides up | `select` | — | Does not request a camera fit |
+| Deselect block | Frame/toolbar disappear | `deselect` | — | — |
 | Block tap (first of a double-tap) | Same as select/deselect | `select`/`deselect` | — | Arms a 400 ms double-tap window |
-| Copy accepted | Block glides left, twin emerges from mirror (delayed 140 ms), sparkles, pop scales | `copy` then `pop` | Number name of copied value at finish | Budget HUD updates immediately |
-| Copy refused | Amber mirror pulse/shake, block parks outside zone, toast | `deny` | — | Toast 4.2 s |
-| Merge | Source cells fly to result; result pops; sparkle burst | `merge` then `pop` | Result number name; at 100, celebration line | Best value may update |
-| Split | Target-coloured cells fly into two blocks; both pop; sparkles | `split` then `pop` | Two resulting number names, low then high | — |
-| Knock one off | Target-coloured cells fly into `n−1` and `1`; both pop; sparkles | `split` then `pop` | Two resulting number names, remainder then One | — |
+| Copy accepted | Block hops left, twin emerges from mirror (delayed 140 ms) and hops right; sparkles, pop scales | `copy` then `pop` | Number name of copied value at finish | Budget HUD updates immediately; camera glides to frame both |
+| Copy refused | Amber mirror halo/tint, shake (unless Reduce Motion), block parks outside zone, toast | `deny` | — | Toast 4.2 s; camera backs out for the toast |
+| Merge | Source cubes fly in 3D arcs to the result; result pops; sparkle burst | `merge` then `pop` | Result number name; at 100, celebration line | Best value may update; camera refits |
+| Split | Target-coloured cubes fly into two blocks; both pop; sparkles | `split` then `pop` | Two resulting number names, low then high | Camera refits |
+| Knock one off | Target-coloured cubes fly into `n−1` and `1`; both pop; sparkles | `split` then `pop` | Two resulting number names, remainder then One | Camera refits |
 | Double-tap One | One selected; toast | `deny` | — | No state change |
-| 100 made | Confetti, crown sparkles, 100 dialog | `fanfare` | “one hundred — yay!” | Best 100, celebration flag |
-| Reset | New One, camera refits | — | Active voice stopped | Record/settings persist |
-| Idle with single One | Dotted curved arrow from One to mirror with star and arrowhead | — | — | Appears after 3.2 s idle |
+| 100 made | Confetti fountain, crown sparkles, 100 dialog | `fanfare` | “one hundred — yay!” | Best 100, celebration flag; camera frames the 100 |
+| Reset | New One, camera glides back to the starting frame | — | Active voice stopped | Record/settings persist |
+| Idle with single One | Dotted purple 3D arc of spheres from above One to the mirror, gold star and arrowhead | — | — | Appears after 3.2 s idle |
+| Update checking | Teal update button spins while checking; "up to date" or offline toast when tapped | `tap` on click | — | Reduce Motion stops the spin |
+| Update available | Update button turns highlighted teal, pulses, label “Update available — tap to update” | — | — | Appears in tabs and installed PWA |
+| Applying update | Button busy, toast “Updating Magic Mirror…”, cache refreshed, page reloads into the new version | — | Active voice stopped by reload | Mat returns to One after reload |
 | Button clicks | Press animation | `tap` | — | — |
 
 ---
@@ -326,64 +335,90 @@ All enabled HTML buttons play a short `tap` sound effect on click. Dialogs can b
 
 ### 6.1 World geometry
 
+World coordinates stay in the 2D game's mat pixels; the 3D scene maps world `(x, y)` to the horizontal floor at `(X = x, Z = y)` with `Y` pointing up, and the mat surface at `Y = 0`. A block at `(x, y)` stands upright on the mat at that floor point, its cells stacked in the layout's shape with thicker depth toward the viewer.
+
 | Constant | Value | Notes |
 |---|---|---|
-| `CELL` | 72 world px | Unit block size; characters are sized in whole cells. |
-| `WORLD` | 30 × 18 cells = 2160 × 1296 world px | Logical region blocks may occupy. |
+| `CELL` | 72 world px | Unit block pitch; characters are sized in whole cells. |
+| `WORLD` | 30 × 18 cells = 2160 × 1296 world px | Logical floor region blocks may occupy. |
 | `WORLD.margin` | 26 world px | Blocks must stay this far inside the world bounds. |
-| `MIRROR.x, y` | 1080, 300 | Standing mirror centre (top-centre of world). |
-| `MIRROR.width, height` | 348 × 392 | Visual frame + stand bounds. Visual bounds: x 906–1254, y 104–496. |
+| `MIRROR.x, y` | 1080, 300 | Standing mirror floor anchor (back-centre of the mat). |
+| `MIRROR.width, height` | 348 × 392 | 2D mirror bounds used for copy positions and the drop zone. 3D mirror: `MIRROR_3D = { standHeight: 78, frameWidth: 332, frameHeight: 334, frameDepth: 30 }`. |
 | `MIRROR.triggerPad` | 46 world px | Drop-zone padding on every side. |
-| `MIRROR_ZONE` | x 860–1300, y 58–542 | Generous mirror target rectangle. |
-| `START_POSITION` | (1080, 770) | One's initial position. |
+| `MIRROR_ZONE` | x 860–1300, y 58–542 | Generous mirror target rectangle (world/floor coordinates). |
+| `START_POSITION` | (1080, 770) | One's initial floor position (in front of the mirror). |
 | `PLACEMENT_GAP` | `CELL × 0.54 = 38.88` | Default gap between resting blocks; sized to fit a numberling + bob. |
-| Numberling | font `CELL × 0.48 = 34.56`, headroom `CELL × 0.55 = 39.6`, bob ±2.8, lift `0.6 × font` | See section 8.7. |
+| `SCENE3D.feetLift` | `CELL × 0.12 = 8.64` | Gap between the mat and the bottom row of cells. |
+| `SCENE3D.thickness` | `CELL × 0.52 = 37.44` | Depth of the standing cube body toward the viewer. |
+| `SCENE3D.cellSize` | `CELL × 0.93 = 66.96` | Cube face size; the rest of the cell pitch is the gap. |
+| `SCENE3D.dragLift` | `CELL × 0.34 = 24.48` | Height a held block floats above the mat while dragging. |
+| Numberling | font `CELL × 0.48 = 34.56`, headroom `CELL × 0.55 = 39.6`, bob ±2.8, lift `0.6 × font` | See section 8.5. |
 
-The world is a soft-edged play mat drawn with a rounded translucent panel and a dot grid at cell spacing. The camera centre is clamped to `[0, world.width] × [0, world.height]`, so the view can show a little of the background beyond the mat edge but cannot be panned away entirely. Blocks cannot leave the world.
+The mat is a rounded slab (`WORLD − 28` wide/deep, corner radius 54, 24 thick plus bevel) with its top surface at `Y = 0`, a cream-white canvas texture with an inner border and dot grid at cell centres, and a soft shadow on a ground plane below. Blocks cannot leave the floor region. World `y` is depth: larger `y` is nearer the viewer (the front of the mat).
 
 ### 6.2 Camera model
 
-The camera stores `{ x, y, zoom }` where zoom is CSS pixels per world pixel:
+The camera is a fixed-orientation perspective camera built by `makeCamera3D` / `fitCamera3D` / `fitCameraToBlocks` in `src/camera3d.js`. Orientation constants live in `VIEW_3D`:
 
-```
-screenX = (worldX − cam.x) × cam.zoom + viewport.width / 2
-screenY = (worldY − cam.y) × cam.zoom + viewport.height / 2
-```
+| Property | Value | Meaning |
+|---|---|---|
+| `fovDeg` | 32 | Vertical field of view. |
+| `pitchDeg` | 30 | Angle above the mat's horizontal plane (90° would look straight down, 0° would be level with the mat). The low tilt shows characters' fronts and faces mostly square-on with only a sliver of cube tops visible. |
+| Yaw | 0 (implicit) | The camera never turns; it sits on the viewer side (+Z) of the mat, directly in line with its target in X. |
+| `near`, `far` | 60, 40000 | Clip planes. |
+| `maxHeight` | `10 × CELL + 1.7 × CELL = 842` | Top of the whole-mat reference volume (One Hundred plus headroom). |
+| `floorDrop` | 60 | Space below the mat in the whole-mat reference volume. |
 
-`camera` is the currently rendered camera; `cameraGoal` is the target it glides toward.
+A camera state is a plain object: `{ position, target, distance, fovDeg, pitchDeg, near, far, width, height, aspect, tanHalfV, basis: { forward, right, up } }`. The camera sits at `target + distance × (0, sin pitch, cos pitch)`; forward is `(0, −sin pitch, −cos pitch)`, right is `(1, 0, 0)`, up is `(0, cos pitch, −sin pitch)`. Only `target` and `distance` ever change during play.
+
+Key pure functions:
+
+- `projectPoint(cam, point)` → `{ x, y, depth }` in CSS pixels of the camera's stored viewport.
+- `rayFromScreen(cam, screen)` → `{ origin, direction }` through a screen pixel.
+- `screenToGround(cam, screen)` → `{ x, y }` world floor coordinates where that ray meets `Y = 0` (null if it does not).
+- `contentVolume3D(blocks, { margin })` → axis-aligned 3D box around the standing mirror and all blocks (section 6.3).
+- `fitCamera3D(volume, viewport, padding, view)` → camera state that frames a volume.
+- `fitCameraToBlocks(blocks, viewport, padding)` → `fitCamera3D(contentVolume3D(blocks), …)`.
+- `makeCamera3D(viewport, padding, world, view)` → fit of the whole-mat reference volume (`worldVolume3D`), kept for tests and comparison.
+- `lerpCamera3D(from, to, t)` → camera state with interpolated target and distance at the same orientation.
+
+`camera` is the state being rendered and used for picking; `cameraGoal` is the framing it glides toward.
 
 ### 6.3 Automatic fit
 
-`computeFitGoal()`:
+`requestFit({ snap })` sets `cameraGoal = fitCameraToBlocks(state.blocks, viewport, viewportPadding())` and snaps `camera` immediately when `snap`, under Reduce Motion, or before the first camera exists.
 
-1. `bounds = contentBounds(state.blocks, 34)`:
-   - starts with the mirror visual bounds expanded by 34;
-   - unions each block's footprint expanded by 34 on left/right/bottom and by `34 + NUMBERLING.headroom` on top.
-2. Padding:
-   - top = `max(64, hud.getBoundingClientRect().bottom + 10)`;
-   - if a toast is visible: top = `max(top, toast.getBoundingClientRect().bottom + 12)`;
-   - bottom = 24;
-   - sides = 24 (12 when viewport width < 640).
-3. `fitCamera(bounds, viewport, padding, { maxFitZoom: 1.35 })`:
-   - `zoom = max(0.05, min(availableWidth / boundsWidth, availableHeight / boundsHeight, 1.35))`;
-   - the bounds centre is placed at the centre of the padded available rectangle;
-   - the resulting camera centre is clamped to world bounds.
-4. `fitZoom` is updated to the resulting zoom. Manual zoom is limited to `[fitZoom, min(3.2, max(2, fitZoom × 3.6))]`.
+**Content volume** (`contentVolume3D`, `CONTENT_3D`):
 
-Automatic fit is triggered by:
+1. Start with the mirror: `x ∈ MIRROR.x ± frameWidth/2`, `z ∈ MIRROR.y ± mirrorHalfDepth (36)`, `maxY = mirrorTop = standHeight + frameHeight + 48 = 460`.
+2. For every block in `state.blocks`: `x ± layout.width/2`, `z ∈ y ± thickness/2`, and `maxY` at least `feetLift + layout.height + numberlingRise`, where `numberlingRise = fontSize × (lift + 0.5) + bob = 40.8`.
+3. Expand `minX/maxX/minZ/maxZ/maxY` by `CONTENT_3D.margin = CELL × 0.6 = 43.2`; set `minY = −margin`.
 
-- initial load (snaps),
-- starting any copy, merge, split, knock-off, park or copy-refusal,
-- reset (smooth unless Reduce Motion),
-- **Fit view** button,
-- window/orientation/viewport resize (snaps),
-- showing or hiding a toast while `userAdjustedView === false` and no `fx` is active.
+**Padding** (`viewportPadding()`):
 
-It is **not** triggered by selection, hint visibility, or manual pan/pinch/wheel. Camera glide uses `1 − exp(−dt × 9.5)`; Reduce Motion snaps `camera` directly to `cameraGoal`. When within 0.25 world px and 0.0004 zoom of the goal, the camera snaps to it.
+- top = `max(72, round(hud.bottom) + 14)`;
+- if a toast is visible: top = `max(top, round(toast.bottom) + 14)`;
+- bottom = 20;
+- sides = 24 (14 when viewport width < 640).
 
-### 6.4 Edge auto-pan while dragging
+**Fit** (`fitCamera3D`): target = centre of the volume; binary search (52 iterations) for the smallest distance such that all eight corners of the volume project inside the padded viewport (`projectPoint` within left/right/top/bottom, `depth > near`). The returned distance includes a 0.2% safety margin. Because the mirror is always in the volume, a single One frames closely (about 1560 distance on a 1280×800 tablet, One ≈ 78 px tall) and the view backs away as blocks spread out (a 12-block gallery ≈ 2580; One Hundred ≈ 2190 with the block ≈ 438 px tall). The whole mat is never framed as empty space.
 
-When a block is being dragged, has moved, and the current camera zoom is more than 3% above `fitZoom`, holding the pointer within 58 CSS px of a viewport edge pans `cameraGoal` in that direction at up to 600 CSS px/s, scaled by proximity to the edge. The dragged block keeps following the finger because its grab offset is preserved in screen pixels.
+**Triggers:**
+
+- initial load, window/orientation/viewport resize, and debug `setValues`: snap;
+- start of copy, merge, split, knock-off, park, copy refusal, and reset: glide;
+- showing or hiding a toast (when not dragging): glide, so the message does not cover the blocks;
+- Reduce Motion: snap.
+
+Fitting is **not** triggered by selection or hint visibility. There is no manual camera control and no Fit button.
+
+**Glide:** each frame, unless a block is being held (`drag && gesture === 'drag'`), `camera = lerpCamera3D(camera, cameraGoal, 1 − exp(−dt × 6.5))`; Reduce Motion snaps directly. When `distance` is within 0.5, and every `target` component within 0.4, of the goal, `camera` snaps to `cameraGoal`. Picking and dragging always use the currently rendered `camera`, so input matches what is on screen.
+
+### 6.4 View stability and occlusion
+
+- While a block is held, the camera glide pauses; no edge auto-pan exists, so the mat under the pointer does not slide. A block may be dragged towards the edge of the frame; on drop the camera glides to bring the parked or merged result back into view.
+- At the 30° tilt, blocks standing directly in front of other blocks can overlap them slightly on screen (natural 3D depth). Placement still guarantees non-overlapping floor footprints with `PLACEMENT_GAP`, and the auto-fit guarantees every block's projected bounds stay inside the padded viewport.
+- A narrow portrait phone fits the same volume width-limited; blocks are smaller than on the landscape tablet target but remain fully visible and touchable through the 58 CSS px minimum hit target.
 
 ---
 
@@ -552,88 +587,80 @@ Commented examples ship in `src/layout-overrides.js`: a uniform-colour 11, a def
 
 ## 8. Rendering and Visual Design
 
-### 8.1 Canvas setup
+### 8.1 WebGL setup
 
-- `<canvas id="stage">` fills the viewport (`position: absolute; inset: 0`), DPR = `min(2, max(1, devicePixelRatio))`.
-- Backing store is `round(cssWidth × DPR) × round(cssHeight × DPR)`.
-- Each frame: background fill in device pixels, then world transform `(DPR × zoom, 0, 0, DPR × zoom, DPR × (W/2 − cam.x × zoom), DPR × (H/2 − cam.y × zoom))`.
-- Background: CSS-like linear gradient from warm cream through pale blue to lavender; inside the world a rounded play-mat overlay with a subtle dot grid at cell centres.
+- `<canvas id="stage">` fills the viewport; `createRenderer3D(canvas)` (`src/render3d.js`) creates a `THREE.WebGLRenderer` with antialiasing, `PCFShadowMap` shadows (2048×2048 map), `SRGBColorSpace` output and `NeutralToneMapping` at exposure 1.04.
+- Every frame the renderer syncs its `PerspectiveCamera` from the frame's camera state (fov, aspect, near, far, position, lookAt target) and resizes itself when viewport size or DPR changes (`setPixelRatio(min(2, DPR))`, `setSize(width, height, false)` — CSS size stays 100%).
+- `scene.background` is a vertical gradient texture (cream `#fbf4e4` → pale blue `#eaf4fb` → lavender `#e4e8fb`).
+- Lighting: `HemisphereLight(0xffffff, 0xb9c3e8, 1.6)` plus a shadow-casting `DirectionalLight(0xfff4e0, 2.3)` positioned at `(WORLD.width/2 − 900, 3000, WORLD.height/2 + 1700)` aiming at the mat centre; orthographic shadow camera ±1750, near 100, far 9000, bias −0.0005, normalBias 16.
+- Shared geometry: one unit `RoundedBoxGeometry(1, 1, 1, 3, 0.17)` for cubes and the stand, a sphere for feet/hands, a capsule for arms, and flat `ShapeGeometry`/`ExtrudeGeometry` shapes for the mirror. Materials are cached per colour (`MeshStandardMaterial`, roughness 0.58) so blocks share them.
 
-### 8.2 Drawing order
+### 8.2 Scene composition
 
-1. Background (gradient + mat + dot grid)
-2. Idle hint arrow
-3. Mirror
-4. Blocks in ascending `z` order (skipping hidden and dragged blocks):
-   - selected/merge-target ring behind the character;
-   - per-cell ground shadow;
-   - arms and hands;
-   - feet;
-   - body cells;
-   - face (generic, One special, or 100 special);
-   - celebration crown sparkles for 100;
-   - numberling;
-   - selected sparkle accents.
-5. Active fx:
-   - `reflow` flying cells;
-   - `copy` flying characters.
-6. Particles.
-7. Dragged block, drawn last above everything (lifted scale 1.055, larger shadow, no selection ring).
+WebGL depth sorting replaces a manual paint order; positions map world `(x, y)` to `(X = x, Z = y)` with `Y` up:
+
+1. **Mat and ground.** Extruded rounded-rectangle slab (`WORLD − 28`, radius 54, depth 24, bevel 5) with its top cap at `Y = 0`, textured by a half-scale canvas (warm white fill, inner border, dot grid at cell centres, mapped by raw cap UVs) on the top and warm beige sides. It casts and receives shadows. A large `ShadowMaterial` plane at `Y = −46` receives the mat's soft shadow.
+2. **Mirror** group at `(MIRROR.x, 0, MIRROR.y)` (section 8.3).
+3. **Blocks** (`createBlockView`, one group per block id; moved to `(block.x, isDragged ? dragLift : 0, block.y)` and scaled each frame; hidden when in `hiddenIds` unless animated by copy fx):
+   - **Limbs** use the accent colour: two flattened sphere feet (`#3f3a52`) at the front of the bottom row; per side a tilted capsule arm (dark accent `shade(base, −0.36)`) from the shoulder to a round hand sphere (`shade(base, 0.08)`), reach and sizes growing with block width (`growth = clamp(halfW / CELL − 1, 0, 4)`). Arms, hands and feet cast shadows.
+   - **Body cells**: one rounded cube per cell at `X = (cell.x − cols/2 + 0.5) × CELL`, `Y = feetLift + (rows − 1 − cell.y + 0.5) × CELL`, `Z = 0`, scaled `cellSize × cellSize × thickness`. Cells with an `outline` colour get an outer cube in the outline colour plus a fill cube inset by 5.5% of the cell on each side and 4 units deeper on both faces, so the outline reads as a border on the front and edges. Cells cast and receive shadows.
+   - **Face plane**: transparent plane (`layout.width × layout.height` world px, at `Y = feetLift + height/2`, `Z = thickness/2 + 5`, just in front of the deepest fill cube) using a per-block `CanvasTexture` drawn at 1 px per world px by `drawFaceLayer` from the 2D artwork (section 8.5). Material is unlit (`MeshBasicMaterial`, `toneMapped: false`, `depthWrite: false`). The texture is redrawn only when the expression or blink changes (key = happy flag, surprised flag, eye openness to 3 decimals).
+   - **Numberling sprite**: 128×80 world-unit sprite (`SpriteMaterial`, unlit) using a cached per-value texture drawn at 2× with the same bold 34.56 px font and white halo; local position `(0, topY + fontSize × 0.6 + 4 + bob, 0)`. Hidden when Numberlings is off.
+   - **Selection / merge-target frame**: a plane at the face depth + 1.2 showing a cached rounded-rectangle ring texture per `value:colour` (amber `#f59e0b` selected, teal `#0d9488` merge target), scaled with a ±2.5% pulse at 7 rad/s.
+   - **One Hundred celebration**: two cached gold star sprites near the top corners bobbing in opposite phases while `celebrateHundred` is true.
+   - Pop scale (7% sine hump over 0.36 s after `popStart`, skipped under Reduce Motion), merge-target scale 1.035 and drag scale 1.055 are applied to the whole group.
+4. **Copy fx**: the two real block groups (hidden from the normal pass) are positioned along their flight paths with a hop of `sin(π × eased) × 0.95 × CELL` in `Y` (0 under Reduce Motion), delayed twin (0.14), start scale 0.3, ease-out scaling and alpha fade-in.
+5. **Reflow fx**: a pool of cube groups (outer + inner fill for outlined cells) flies from `from` to `to` using `{ x, y (floor depth), h (cell-centre height above the mat) }`, eased with ease-in-out cubic, lifted by `sin(π × eased) × 0.42 × CELL` (0 under Reduce Motion), scaled `cellSize × (0.88 + 0.12 × eased)`.
+6. **Particles** as sprites (section 8.7).
+7. **Idle hint** (section 8.8).
+
+The dragged block is rendered in the same pass as other blocks, elevated by `dragLift` (and scaled 1.055) so it sits visually above the mat.
 
 ### 8.3 Mirror
 
-Drawn in local coordinates around `(MIRROR.x + shake, MIRROR.y)`:
+Built in `buildMirror()` in `render3d.js` around the floor anchor `(MIRROR.x, 0, MIRROR.y)`:
 
-- Soft floor shadow ellipses; gold stand neck and base with brown outlines and highlights.
-- Purple gradient arch frame (rounded top, flat bottom) with dark indigo outline and dotted gold side ornaments.
-- Gradient glass (pale cyan to lavender) clipped to the arch, with moving diagonal sheen bands (static under Reduce Motion), inner lower glow, central sparkle star cluster with twinkle, and small surrounding stars.
-- Gold glass lip and inner dark-gold inset line.
-- Gold four-point star finial at the top with pulse; small sparkles on frame shoulders.
-- States:
-  - `highlight === 'copy'`: pulsing gold halo around frame, orbiting sparkles, warm yellow glass tint, ring and plus sign in the glass.
-  - `highlight === 'blocked'`: pulsing amber halo and orange tint.
-  - `flash` (after successful copy): white glass flash, gold halo, sparkles; decays at 2.8/s.
-  - `denied` (after refused copy): amber halo/tint; decays at 2/s.
-  - `shake`: horizontal sine offset (up to ~16 world px) over 0.4 s; suppressed under Reduce Motion.
+- **Stand:** gold rounded boxes for the base (230×30×68) and neck (84×42×52) sitting slightly in front of dark-brown trim boxes (244×40×62 and 100×54×46) so the outline reads as a rim; `standHeight = 78` places the frame on the neck. Gold `#fbbf24` with roughness 0.38; dark trim `#92400e`.
+- **Frame:** extruded arch (rounded rectangle 332×334, radii `[166, 166, 46, 46]`, depth 30, bevel 3) in purple `#6d28d9` (roughness 0.42), spanning local `Y = 78…412`.
+- **Glass:** 280×286 arch shape (radii `[140, 140, 26, 26]`, local `Y = 102…388`) on the frame front, textured with a 2× canvas: pale cyan → lavender gradient, three diagonal sheen bands, lower white glow, central white/gold four-point star cluster at the glass centre, and five small twinkles.
+- **Golden lip:** flat ring shape (glass expanded 5.5 px) in warm gold on the frame front.
+- **Overlays:** tint shape (glass inset 3 px) whose colour/opacity follow the mirror state; white flash shape above it; plus-sign sprite at the glass centre; halo ring shape around the frame (outer 360×362, inner 340×342); extruded star finial (gold star over a dark outline star) above the frame top; two cream shoulder sparkle sprites; eight small gold circle dots down the frame sides at local `Y = 78 + {233, 191, 149, 107}`; five orbiting sparkle sprites.
+- **States** (same as `mirrorState`):
+  - `highlight === 'copy'`: gold halo (`0.58 + 0.22 sin 6t`), yellow glass tint (`0.19 + 0.05 sin 6t`), plus sprite pulsing at `1 ± 0.07 sin 6t`, orbiting sparkles; `highlight === 'blocked'`: amber halo (`0.55 + 0.2 sin 8t`) and amber tint (`0.2 + 0.08 sin 8t`).
+  - `flash` (after a successful copy): white overlay at `0.9 × flash`, plus halo/sparkle strength; decays at 2.8/s.
+  - `denied` (after a refused copy): amber halo/tint; decays at 2/s.
+  - `shake`: group X offset up to ±16 world px over 0.4 s; suppressed under Reduce Motion.
+  - Star finial pulses (`1 ± 0.05 sin(3.2t + 0.8)`; static under Reduce Motion).
+  - Orbiting sparkles: `angle = 1.25t + i × 1.256` (fixed spacing under Reduce Motion), ellipse radii `MIRROR.width/2 + 30` by `MIRROR.height/2 − 24` around the glass centre, alternating `#fef08a`/`#ffffff`, size 30/42 world px, opacity `strength × twinkle`.
 
-### 8.4 Cells
+### 8.4 Cells and limbs
 
-`drawCell(ctx, x, y, size, fill, outline)`:
+- **3D cells** are described in section 8.2. The 2D `drawCell` routine in `render.js` (chunky extruded rounded squares with glossy highlight and bottom shade) is no longer used by the game; `render.js` remains as the 2D renderer and as the source of face artwork.
+- **Limbs and feet** are 3D capsules, spheres, and flattened ellipsoids as described in section 8.2.
 
-- `edge = outline ?? shade(fill, −0.34)`, `depth = outline ? shade(outline, −0.28) : edge`.
-- Lower rounded extrusion (6.5% of cell height) filled `depth` gives a chunky block feel.
-- Top face rounded rectangle filled `fill`, stroked `edge` (line width ≈ 5.5% of size, minimum 2.6).
-- Glossy white highlight near top-left; bottom-right clipped dark ellipse overlay.
-- Cell size is `CELL − GAP` with `GAP = CELL × 0.07 = 5.04`; radius 20% of cell size.
+### 8.5 Characters: faces and numberlings
 
-### 8.5 Characters: limbs, faces and numberlings
-
-- Character local origin is the centre of its bounding grid. `halfW = cols × CELL / 2`, `halfH = rows × CELL / 2`.
-- **Limbs** use the layout accent colour:
-  - Arms are drawn behind cells with a dark accent stroke and lighter accent hand circles. Reach and hand size grow with block width (`growth = clamp(halfW / CELL − 1, 0, 4)`).
-  - Feet are dark slate ellipses with highlights, spread wider and enlarged for larger characters.
-  - Per-cell ground shadows follow the cell silhouette rather than a bounding box.
-- **Generic face** (all values except 1 and 100):
-  - Face region from `faceAnchor`; widths 1 or 2 cells. `faceGrow = clamp(cols / 4.5, 1, 1.35)` for values ≥ 11 (larger faces on wide blocks).
-  - Two white eyes with dark outline, dark pupils and highlights; eye separation/radius scale with region width and `faceGrow`.
-  - Blink: 4.3 s cycle with a 180 ms squash; skipped while happy/surprised. Surprised eyes are 14% taller.
-  - Ink colour is chosen from the average perceived lightness of the actual cells under the face: lightness > 0.58 → dark `#1f2937`, else white. This keeps faces readable on white, pale, grey and rainbow cells.
-  - Mouth: default smile curve (line width 5.6 × weight); happy open mouth (dark maroon fill, pink tongue, stroke) during the first 600 ms after a block pops (`popStart`) and for other happy calls; surprised small open oval while dragging. Rosy translucent cheeks appear only when face-cell lightness > 0.35.
-  - Expression sources: `happy` true when `time − popStart < 600 ms`; `surprised` true while dragging; fx copy passes both false.
-- **One special face** (`value === 1`):
-  - A single large white circular eye (radius `0.30 × CELL`) with a thick dark-red rim `#6b1117`, inner warm ring, dark pupil (radius 46% of eye) with highlight, centred on the anchor cell.
-  - Blinks by vertically squashing the eye and pupil.
-  - Small mouth below with dark ink `#4a1015`; supports normal/happy/surprised mouths.
-- **One Hundred special face** (`value === 100`):
-  - One large white rounded-rectangle eye (3.6 × 2.9 cells, corner radius up to 0.62 cell) centred at local `(0, −0.82 CELL)`, with a thick plum rim `#5c1433` (line width 0.16 cell), soft inner border, and a large round pupil (radius 0.56 cell) with highlights.
-  - Blinks by squashing the rounded rectangle and pupil around the eye centre.
-  - Wide smile below (half-width 0.88 cell, stroke weight 1.65), using white ink; happy/surprised mouths supported.
+- **Faces** are drawn by the original 2D routines in `src/render.js` onto the per-block face texture. `drawFaceLayer(ctx, layout, { seed, happy, surprised }, time)` centres the canvas origin and dispatches to the generic, One, or One Hundred face; `faceOpenness(time, seed, happy, surprised)` exposes the current blink factor for redraw detection; `hashText` seeds the blink phase from the block id.
+  - **Generic face** (all values except 1 and 100):
+    - Face region from `faceAnchor`; widths 1 or 2 cells. `faceGrow = clamp(cols / 4.5, 1, 1.35)` for values ≥ 11 (larger faces on wide blocks).
+    - Two white eyes with dark outline, dark pupils and highlights; eye separation/radius scale with region width and `faceGrow`.
+    - Blink: 4.3 s cycle with a 180 ms squash; skipped while happy/surprised. Surprised eyes are 14% taller.
+    - Ink colour is chosen from the average perceived lightness of the actual cells under the face: lightness > 0.58 → dark `#1f2937`, else white. This keeps faces readable on white, pale, grey and rainbow cells.
+    - Mouth: default smile curve (line width 5.6 × weight); happy open mouth (dark maroon fill, pink tongue, stroke) during the first 600 ms after a block pops (`popStart`); surprised small open oval while dragging. Rosy translucent cheeks appear only when face-cell lightness > 0.35.
+    - Expression sources: `happy` true when `time*1000 − popStart < 600 ms` (`popStart` is a `performance.now()` timestamp); `surprised` true while dragging; copy fx passes both false.
+  - **One special face** (`value === 1`):
+    - A single large white circular eye (radius `0.30 × CELL`) with a thick dark-red rim `#6b1117`, inner warm ring, dark pupil (radius 46% of eye) with highlight, centred on the anchor cell.
+    - Blinks by vertically squashing the eye and pupil.
+    - Small mouth below with dark ink `#4a1015`; supports normal/happy/surprised mouths.
+  - **One Hundred special face** (`value === 100`):
+    - One large white rounded-rectangle eye (3.6 × 2.9 cells, corner radius up to 0.62 cell) centred at local `(0, −0.82 CELL)`, with a thick plum rim `#5c1433` (line width 0.16 cell), soft inner border, and a large round pupil (radius 0.56 cell) with highlights.
+    - Blinks by squashing the rounded rectangle and pupil around the eye centre.
+    - Wide smile below (half-width 0.88 cell, stroke weight 1.65), using white ink; happy/surprised mouths supported.
 - **Numberlings**:
-  - Present above every character (1–100) when `settings.numerals` is true; the old in-block number badges were removed so numbers are not duplicated.
-  - Black `#111111` bold text (`900` weight, rounded sans stack) at `fontSize = 0.48 × CELL = 34.56` world px, horizontally centred on the shape.
-  - Local y = `−halfH − fontSize × 0.6 + bob`, where `bob = sin(time × 2.4 + phase) × 2.8` world px (`phase` from block id hash); bob is 0 under Reduce Motion. A white halo stroke (0.16 × font) sits behind the black fill.
-  - Drawn inside the block's transform, so it scales with the character, moves with dragging, follows fly-in/fly-out copy animations, and pops with new blocks. It is omitted in merge/split/knock reflow while source blocks are hidden; new blocks reveal with their numberlings at completion.
-  - Camera fit and default placement gap reserve room for numberlings (section 6.3 and 6.1).
+  - Present above every character (1–100) when `settings.numerals` is true, as a camera-facing sprite hovering above the block top (`topY = feetLift + rows × CELL`). Texture text is black `#111111` bold (`900` weight, rounded sans stack) at `fontSize = 0.48 × CELL = 34.56` world px with a white halo stroke (`0.16 × font`), drawn at 2× resolution into a 128×80 logical canvas; the sprite is 128×80 world units.
+  - Local centre `y = topY + fontSize × 0.6 + 4 + bob`, where `bob = sin(time × 2.4 + phase) × 2.8` world px (`phase` from block id hash); bob is 0 under Reduce Motion. Its visibility is controlled by the Numberlings setting.
+  - The sprite is a child of the block group, so it scales with pop/target/drag scaling, moves with dragging, follows fly-in copy animations, and pops with new blocks. During reflow fx the old blocks are gone and the new blocks are hidden; new blocks reveal with their numberlings at completion.
+  - The camera content volume includes numberling rise, and the default placement gap reserves room for numberlings.
   - When numberlings are off, no digits are drawn on or above characters; the Settings record and dialog title still show numbers.
 
 ### 8.6 Copy and reflow animations
@@ -641,28 +668,31 @@ Drawn in local coordinates around `(MIRROR.x + shake, MIRROR.y)`:
 - **Copy** (`type: 'copy'`, duration `TIMING.copyMs = 620 ms`, reduced 180 ms):
   - Item 1: original block from its mirror-drop position to its left-hand slot, delay 0, start scale 1.
   - Item 2: twin from `(MIRROR.x, MIRROR.y + 14)` to its right-hand slot, delay 0.14, start scale 0.3.
-  - Position eased with ease-in-out cubic plus a 28-world-px vertical arc (none under Reduce Motion); twin scales with ease-out cubic.
-  - Both real blocks are hidden during the flight; at completion they are revealed with `popStart = performance.now()`.
+  - Floor position eased with ease-in-out cubic; in 3D the blocks hop along a sine arc of `0.95 × CELL` in `Y` (none under Reduce Motion); twin scales with ease-out cubic; item alpha ramps in over the first fifth of its span.
+  - Both real blocks are hidden during the normal pass; at completion they are revealed with `popStart = performance.now()` and enter the normal pass with a pop scale.
 - **Reflow** (`type: 'reflow'`, kinds `'merge'`, `'split'`, `'knock'`):
-  - Each item `{ from, to, fill, outline }` is a cell centre interpolation.
+  - Each item `{ from: { x, y, h }, to: { x, y, h }, fill, outline }` interpolates its 3D centre; `h` is the cell-centre height above the mat computed by `cellVisuals` (`feetLift + (rows − 1 − cell.y + 0.5) × CELL`), so cells fly from their old heights to their new heights.
   - Duration: merge `TIMING.reflowMs = 480 ms`; split `TIMING.splitMs = 440 ms`; knock `TIMING.knockMs = 440 ms`; reduced motion uses 160 ms for all.
-  - Cells lift along a sine arc of `0.42 × CELL` (0 under Reduce Motion) and scale from 0.88 to 1.0.
+  - Cells lift along a sine arc of `0.42 × CELL` in `Y` (0 under Reduce Motion) and scale from 0.88 to 1.0 of `cellSize`; depth stays `thickness` (outlined cells use the inner fill cube too).
   - Source colours: merge cells fly in the source blocks' fills/outlines; split and knock cells fly in the target blocks' fills/outlines.
-- **Pop**: after reveal, blocks scale up by 7% in a sine hump over 0.36 s (skipped under Reduce Motion).
+- **Pop**: after reveal, block groups scale up by 7% in a sine hump over 0.36 s (skipped under Reduce Motion) and show a happy face for 600 ms.
 
 ### 8.7 Particles
 
-- `star`: four-point star, rotates, shrinks/fades with life.
+- Every particle carries world floor `(x, y)` plus a height `h` above the mat and vertical velocity `vh`; it is drawn as a camera-facing sprite at 3D `(x, h, y)`.
+- `star`: four-point star texture, rotates, shrinks/fades with life.
 - `dot`: shrinking circle.
-- `confetti`: small rounded rectangles with gravity, drag, rotation and flutter; only used for the 100 celebration (160 pieces at full motion; replaced by a sparkle burst under Reduce Motion).
+- `confetti`: small rounded rectangles with rotation and flutter, falling under stronger gravity; only used for the 100 celebration (160 pieces at full motion; replaced by a sparkle burst under Reduce Motion).
+- Simulated properties: `vx, vy, vh`, drag, horizontal gravity `g` (world `y` drift), vertical gravity `gh` (negative = downward), rotation `vr`, finite life. Particles are removed when their life ends, they drift past `WORLD.height + 400`, or `h < −80`.
+- Burst origins use `particleHeight(value, fraction) = feetLift + layout.rows × CELL × fraction` (default 0.55; reveal effects 0.6); sparkles start with `vh` 130–380 and `gh` −900; 100 confetti starts around `particleHeight(100, 0.55)` with `h` spread, `vh` 60–460, `gh` −560.
 - Sparkle burst counts: copy reveal 10 per block (spread `min(width,height) × 0.36`), merge 15 (spread `min(width,height) × 0.34`), split/knock 6 per block (spread 24), 100 crown/celebration as above. Reduce Motion cuts star/dot burst counts to 40%.
-- Particles are simulated in world coordinates with velocity, drag, gravity, rotation and finite life, and are cleared on reset.
+- Sprite rendering: cached white star/dot/confetti textures tinted by particle colour; opacity `min(1, ratio × 1.8)` for confetti and `min(1, ratio × 2.2)` for stars/dots; stars scale with `0.55 + 0.45 × ratio`, dots with `ratio`, confetti flutters between 10% and 100% of its height. Particles are cleared on reset.
 
 ### 8.8 Idle hint
 
 - Shown only when all are true: exactly one block, its value is 1, no drag, no `fx`, no selected block, no open dialog, `celebrateHundred === false`, and at least `TIMING.hintDelayMs = 3200 ms` since the last interaction.
-- Draws a dotted curved purple arrow from above One to just below the mirror, with a pulsing gold star at the start and an arrowhead pointing toward the mirror. Dash offset animates unless Reduce Motion is on.
-- Alpha fades in at rate 4.2/s and out at 9/s; snaps under Reduce Motion. It fades out immediately (target 0) while a drag, animation, selection or dialog is active.
+- In 3D it is a group of ten purple spheres marching along a quadratic Bézier arc from just above One's head `(block.x, topY + 66, block.y)` to just in front of the mirror base `(MIRROR.x, standHeight + 58, MIRROR.y + 56)` with an upward/outward control point, a purple cone arrowhead tangent to the curve at t = 0.93, and a pulsing gold star sprite near the start. Dot phase advances with `time × 0.22` (static under Reduce Motion); star pulse `0.86 + 0.14 sin 4t` and rotation `0.5t` (static under Reduce Motion).
+- Opacity follows `hintAlpha`; alpha fades in at rate 4.2/s and out at 9/s; snaps under Reduce Motion. It fades out immediately (target 0) while a drag, animation, selection or dialog is active.
 
 ---
 
@@ -712,11 +742,11 @@ Implemented in `src/voice.js` using pure data tables from `src/number-words.js`.
 
 ### 10.1 Page layout
 
-- Full-viewport canvas behind all overlays.
+- Full-viewport WebGL canvas behind all overlays.
 - **HUD** top bar:
   - left: brand pill with purple star mark and “Magic Mirror”;
   - centre: budget meter pill with “On the mat” label, horizontal fill bar (teal → indigo → purple gradient; gold when full), and `total / 100` text; ARIA `role="meter"` with `aria-valuemin=0`, `aria-valuemax=100`, updated `aria-valuenow` and label “Blocks on the mat: N of 100”;
-  - right: three 48 px circular buttons — Fit view, Settings, Start again (warm orange styling).
+  - right: 48 px circular buttons in this order — **Update** (teal circular-arrows icon; `hidden` unless the app is installed or an update is ready; turns gradient teal and pulses when an update is available; icon spins while checking/updating; disabled while busy), **Install app** (hidden unless installable), **Settings**, **Start again** (warm orange styling). There is no Fit view button on the 3D renderer.
 - **Selection toolbar** bottom-centre with rounded pill background, slide-up/fade transition, disabled/enabled Split button.
 - **Toast** top-centre below the HUD, dark rounded pill, `role="status"`, `aria-live="polite"`.
 - Dialogs use native `<dialog>` with backdrop blur, rounded cream sheets, responsive widths, and focus handling. Open dialog count gates canvas input.
@@ -737,7 +767,7 @@ Implemented in `src/voice.js` using pure data tables from `src/number-words.js`.
 | Character voices | `settings.voice` | true (or saved) | Voice bus target volume; turning off calls `stopVoice()` and mutes voices. |
 | Sound effects | `settings.sfx` | true | SFX bus target volume; turning on plays a short select confirmation. |
 | Numberlings | `settings.numerals` | true | Draws/hides the floating black number above every character. |
-| Reduce motion | `settings.reduceMotion` | `prefers-reduced-motion` at first run | Camera snaps instead of gliding; copy/reflow durations shortened (180/160 ms); no confetti (replaced with a small sparkle burst); no numberling bob; no mirror shake; hint alpha snaps; CSS transitions/animations reduced via the media query. |
+| Reduce motion | `settings.reduceMotion` | `prefers-reduced-motion` at first run | Camera snaps instead of gliding; copy/reflow durations shortened (180/160 ms); no copy hop, reflow lift or pop scale in 3D; no confetti (replaced with a small sparkle burst); no numberling bob; no mirror shake, halo scale/tint/plus pulsing, finial pulse or hint dot march; hint alpha snaps; CSS transitions/animations (including update-button pulse/spin) reduced via the media query. |
 
 All settings write immediately to `localStorage`.
 
@@ -747,14 +777,15 @@ All settings write immediately to `localStorage`.
 - Saved shape: `{ seenHelp: boolean, bestValue: integer 1..100, settings: { voice, sfx, numerals, reduceMotion } }`.
 - Loaded at startup with validation/fallbacks; `reduceMotion` defaults to the OS `prefers-reduced-motion` value if no profile exists. Unreadable or invalid data falls back to defaults with a console warning.
 - Reads/writes are wrapped in try/catch; storage failure never blocks play.
-- Not saved: current blocks/positions, selection, current total, particles, made-number history, sound context state. A reload always starts from One. Best record and settings persist across resets, reloads and new sessions.
+- Not saved: current blocks/positions, selection, current total, particles, made-number history, sound context state, or anything about pending updates. A reload (including the reload performed when applying an update) always starts from One. Best record and settings persist across resets, reloads and new sessions.
 
 ### 10.5 Responsive layout
 
 - Tablet landscape (e.g. 1280×800 CSS, DPR 2) is the primary composition.
-- Budget label hides below 900 px width, then brand name hides below 760 px; icon buttons shrink to 44 px, budget track narrows; help steps stack on narrow widths (≤ 560 px); dialog max-height scrolls on very short screens; fineprint hides at ≤ 560 px height.
+- Budget label hides below 900 px width, then brand name hides below 760 px; icon buttons shrink to 44 px (including the update/install buttons, which share one slot in practice), budget track narrows; help steps stack on narrow widths (≤ 560 px); dialog max-height scrolls on very short screens; fineprint hides at ≤ 560 px height.
 - HUD stays within the viewport down to 412 px CSS width (tested).
 - HUD respects safe-area insets; text and icons scale in `rem`/fluid units.
+- Narrow portrait viewports are supported by the auto-framing camera (the whole mirror + block volume stays framed and touch targets remain 58 px), though the intended layout is landscape.
 
 ---
 
@@ -773,16 +804,35 @@ All settings write immediately to `localStorage`.
 
 ### 11.2 Service worker
 
-- Cache name: `magic-mirror-v3`.
-- Precache list: `./`, `./index.html`, `./styles.css`, `./manifest.webmanifest`, three icons, and all 11 `src/*.js` modules (`audio`, `camera`, `config`, `layout-overrides`, `layouts`, `main`, `number-words`, `placement`, `render`, `rules`, `voice`).
-- Install: `cache.addAll(ASSETS)`, then `skipWaiting()`. Activate: delete caches not matching the current name, then `clients.claim()`.
-- Fetch (same-origin GET only): network-first using `fetch(request, { cache: 'no-cache' })` so a fresh online deploy is revalidated; successful responses are cloned and written back to the current cache. On failure, serve `caches.match(request)`; if that misses and the request is a navigation, serve cached `./index.html`; otherwise `Response.error()`. Cross-origin requests and non-GET requests are not intercepted.
-- Registration conditions (`registerServiceWorker`): skipped when `?debug=1` or `?nosw`; requires `navigator.serviceWorker`, protocol `http:`/`https:`, and for `http:` requires hostname `localhost` or `127.0.0.1`. Registered on `window.load`; failures are logged as warnings.
-- Bumping the cache name is required when changing the precache asset list; existing assets are refreshed online by the network-first strategy.
+- Cache name: `magic-mirror-v6`.
+- Precache list (`ASSETS`, 24 entries): `./`, `./index.html`, `./styles.css`, `./manifest.webmanifest`, the three icons, all 14 `src/*.js` modules (`audio`, `camera`, `camera3d`, `config`, `layout-overrides`, `layouts`, `main`, `number-words`, `placement`, `render`, `render3d`, `rules`, `updates`, `voice`), and the three vendored Three.js files (`vendor/three/three.module.js`, `three.core.js`, `addons/geometries/RoundedBoxGeometry.js`).
+- **Fingerprint baseline:** the 21 non-vendor assets (`WATCHED = ASSETS` minus `./vendor/…`) are hashed with SHA-256 (`crypto.subtle.digest`) and stored as JSON `{ files: { asset: hexHash }, savedAt }` in the same cache under a synthetic key `META_URL = new URL('./__asset-fingerprints__', registration.scope).href`. A cache therefore holds 25 entries (24 assets + baseline).
+- **Install / precache:** `precache()` fetches every asset with `cache: 'no-store'` one at a time (sequential on purpose: parallel fetches issued from inside a service worker can stall against simple static servers, including `serve.py` with its `no-store` headers), hashes each watched file, and only after all downloads succeed writes the responses and baseline into the cache. Install waits for `precache()` then calls `skipWaiting()`. Activate deletes caches whose name is not `CACHE_NAME` and calls `clients.claim()`.
+- **Fetch** (same-origin GET only): unchanged network-first using `fetch(request, { cache: 'no-cache' })`; successful responses are cloned and written back to the current cache. On failure, serve `caches.match(request)`; if that misses and the request is a navigation, serve cached `./index.html`; otherwise `Response.error()`. Cross-origin and non-GET requests are not intercepted.
+- **Messages** (`event.ports[0]` reply channel):
+  - `{ type: 'CHECK_UPDATE' }` → `checkForUpdates()`: compare fresh sequential `no-store` downloads of every watched asset against the stored baseline. Replies `{ ok: true, available, changed: [asset…] }`, or `{ ok: false, reason: 'no-baseline' }` when the baseline is missing/unreadable, `{ ok: false, reason: 'offline' }` when any fetch fails, or `{ ok: false, reason: 'error' }` on unexpected failure.
+  - `{ type: 'APPLY_UPDATE' }` → `precache()` again (downloads everything fresh before touching the cache), replies `{ ok: true }` or `{ ok: false, reason: 'offline' }`.
+- **Registration conditions** (`registerServiceWorker`): skipped when `?nosw` is present, or when `?debug` is present without `sw` (`?debug&sw` forces registration for tests); requires `navigator.serviceWorker`, protocol `http:`/`https:`, and for `http:` hostname `localhost` or `127.0.0.1`. Registered on `window.load`; on success `updates.attach(registration)` is called; failures are logged as warnings.
+- Bumping `CACHE_NAME` is still the way to ship a changed `sw.js`; asset changes within the same `sw.js` are detected by the fingerprint check.
 
-### 11.3 Server
+### 11.3 Update checks and the update button
 
-`serve.py` (used by `npm start`) is a threaded `SimpleHTTPRequestHandler` subclass serving the project directory with no-store headers. Defaults bind all interfaces (`0.0.0.0`) on port 8765. CLI: `--port`, `--bind`. No TLS; for PWA install/offline over a network use an HTTPS static host or `tailscale serve`, or play over plain HTTP on a LAN/tailnet without installability.
+Implemented in `src/updates.js` (`createUpdateManager`, `updateButtonPresentation`, `UPDATE_TIMINGS`).
+
+- **Manager states:** `unsupported` (no service worker registered, e.g. plain HTTP LAN, `?nosw`, `?debug` without `sw`) → button always hidden; `idle` → label “Check for updates”, visible only in the installed PWA; `checking` → label “Checking for updates…”, busy (button disabled, icon spins, hidden in tabs); `available` → label “Update available — tap to update”, highlighted (teal gradient, pulsing; visible in both installed PWA and browser tabs); `updating` → label “Updating Magic Mirror…”, busy + highlighted.
+- **Installed detection:** `isStandaloneDisplay()` is true when `matchMedia('(display-mode: fullscreen), (display-mode: standalone)')` matches or `navigator.standalone === true`. In that mode `bindInstallPrompt()` does nothing, so the update button occupies the install button's HUD slot.
+- **Check flow (`check({ manual })`):** ignores calls while checking/updating; if already `available` returns immediately; sets `checking` and records `lastCheckedAt`; calls `registration.update()` (errors ignored); picks `navigator.serviceWorker.controller || registration.active`, waiting on `navigator.serviceWorker.ready` if the first install is still finishing; sends `CHECK_UPDATE` over a `MessageChannel` with a 30 s timeout. Available → state `available` (no toast; a manual tap proceeds to apply). Otherwise → state `idle`; if manual, toasts “Magic Mirror is up to date.” (2.6 s) or “Couldn't check for updates right now. You might be offline.” (3.4 s).
+- **Automatic checks** (started on `attach`, only when the document is visible and state is `idle`): 2.5 s after attach; on `visibilitychange` back to visible and on `online` when at least 60 s have elapsed since the last check; a 60 s interval tick that checks once at least 10 minutes have elapsed. Silent (no toasts). A `controllerchange` from an existing controller to a new one (a newer `sw.js` activated) sets state `available` directly unless updating.
+- **Tap handling:**
+  - state `available` → `apply()`;
+  - state `idle` (installed PWA) → `check({ manual: true })`; if an update is found, toasts “Updating Magic Mirror…”, then `apply()` immediately; if not, the up-to-date/offline toast above;
+  - busy states ignore taps (button disabled), and `notify` is the main `showToast`.
+- **Apply flow (`apply()`):** sets `updating`, sends `APPLY_UPDATE` (30 s timeout). On success calls `registration.update()` (errors ignored) and `window.location.reload()`. The location is reloaded through the service worker's network-first handler, so the new version loads (and is cached) online; offline the precache refresh has already stored the new version. On failure the state returns to `available` and toasts “Couldn't update right now. Check the connection and try again.” (3.8 s); the old page and old cache remain untouched and a later tap retries.
+- **Limitations:** applying an update reloads the page, so the current mat position is lost (the game always restarts from One after reload); check/apply require network access; the large vendored Three.js files are not fingerprinted directly (a `sw.js` change that updates them still triggers `controllerchange` → update available).
+
+### 11.4 Server
+
+`serve.py` (used by `npm start`) is a threaded `SimpleHTTPRequestHandler` subclass serving the project directory with no-store headers. Defaults bind all interfaces (`0.0.0.0`) on port 8765. CLI: `--port`, `--bind`. No TLS; for PWA install/offline over a network use an HTTPS static host (GitHub Pages works) or `tailscale serve`, or play over plain HTTP on a LAN/tailnet without installability or update checks.
 
 ---
 
@@ -791,52 +841,59 @@ All settings write immediately to `localStorage`.
 ### 12.1 File map
 
 ```text
-index.html                HUD, dialogs, inline SVG icon sprite, help/settings markup
-styles.css                responsive UI, dialogs, switches, toolbar, toast, animations
+index.html                HUD (update, install, settings, reset), dialogs, inline SVG icon sprite, import map
+styles.css                responsive UI, dialogs, switches, toolbar, toast, update-button states, animations
 serve.py                  no-store static server, 0.0.0.0:8765 default
 manifest.webmanifest      PWA metadata
-sw.js                     network-first offline cache (magic-mirror-v3)
+sw.js                     network-first offline cache (magic-mirror-v6), fingerprints, CHECK_UPDATE/APPLY_UPDATE
 icons/                    generated PNG app icons
-package.json              scripts (test, start); no dependencies
-README.md                 user-facing setup, controls, customization, test notes
+vendor/three/             vendored Three.js r187 (three.module.js, three.core.js, RoundedBoxGeometry, MIT licence)
+package.json              scripts (test, start); no npm dependencies
+README.md                 user-facing setup, controls, update notes, 3D prototype notes, test notes
 spec.md                   this document
 
 src/
-  config.js               constants: budget, world/mirror geometry, numberlings, timings
+  config.js               constants: budget, world/mirror geometry, SCENE3D/MIRROR_3D, numberlings, timings
   layout-overrides.js     user-editable custom layout table (empty by default)
   layouts.js              show layouts 1-20, palette/parser, overrides, 21-100 generator, face anchors
   rules.js                pure state operations and validation
-  placement.js            footprints, mirror/merge targeting, free-spot search, content bounds, hit testing
-  camera.js               fit, clamp, pan, zoom-around-point, interpolation
-  render.js               all canvas drawing: background, mirror, cells, characters, fx, particles, hint
-  main.js                 bootstrap, input gestures, actions, animations, camera loop, UI/dialog wiring, audio/voice calls, debug API
+  placement.js            footprints, mirror/merge targeting, free-spot search, 3D screen bounds/hit test, legacy 2D helpers
+  camera3d.js             fixed-orientation camera: content volume, fit, glide lerp, projection, screen-to-ground ray
+  render3d.js             Three.js scene: mat, mirror, blocks, faces, numberling sprites, fx, particles, hint
+  camera.js               original 2D camera maths (kept, not wired to the UI)
+  render.js               original Canvas 2D renderer; exports shade, hashText, faceOpenness, drawFaceLayer for 3D faces
+  main.js                 bootstrap, input, auto-framing camera requests, actions, animations, UI/dialog wiring, update manager, debug API
+  updates.js              PWA update manager: button presentation, scheduled checks, apply/reload, toasts
   number-words.js         number names, word→phoneme tokens, vowel/consonant tables, pause duration
   audio.js                Web Audio graph, SFX synthesis, category buses, unlock helper
   voice.js                formant voice profiles, token scheduler, speakNumber/speakSplit/speakCelebration/stopVoice
 
 tests/
-  camera.test.mjs         8 tests
+  camera.test.mjs         8 tests (2D camera maths)
+  camera3d.test.mjs       15 tests (3D camera, auto-framing, 3D hit-testing, face openness)
   layouts.test.mjs        23 tests
   number-words.test.mjs   6 tests
   placement.test.mjs      15 tests
   rules.test.mjs          17 tests
+  updates.test.mjs        4 tests (update button presentation, timings)
 ```
 
 ### 12.2 State and data flow
 
 - `main.js` owns mutable runtime state:
   - `state` — logical game state from `rules.js` (`blocks`, `nextId`, `nextZ`);
-  - `selectedId`, `lastTap`, `drag`, `gesture`, `pinch`, `backgroundPointers` (input);
-  - `hiddenIds`, `fx`, `particles` (animation/effects);
+  - `selectedId`, `lastTap`, `drag`, `gesture`, `backgroundPointers` (input);
+  - `hiddenIds`, `fx`, `particles` (animation/effects; cells carry heights `h` and particles carry height `h`/`vh`/`gh`);
   - `mirrorState` (`highlight`, `allowed`, `flash`, `denied`, `shake`, `shakeLeft`);
-  - `camera`, `cameraGoal`, `fitZoom`, `userAdjustedView`;
+  - `camera`, `cameraGoal` (3D camera state being rendered and the auto-fit goal it glides toward);
   - `hintAlpha`, `lastInteractionAt`;
   - `celebrateHundred`, `pendingHundredDialog`;
+  - `updates` — the update manager created at module load in `updates.js`;
   - DOM/settings state, `settings`, `seenHelp`, `bestValue`.
-- Pure functions in `rules.js` produce new state objects; `main.js` only replaces `state` and decorates created blocks with `popStart` when revealed. During an active drag, the dragged block's `x/y` are mutated live for rendering/layout; the next rules operation reads those positions and returns fresh block objects.
-- A single `requestAnimationFrame` loop computes `dt` (capped at 50 ms), calls `update(dt, now)` (camera glide, edge auto-pan, fx progress, particles, mirror effect decay, hint alpha), then `draw(now)`, which assembles a frame description and calls `renderScene`.
-- `renderScene` reads only from the frame object; it never mutates game state except through canvas drawing.
-- All animations are time-based and use `performance.now()` for `popStart`/tap timestamps.
+- Pure functions in `rules.js` produce new state objects; `main.js` only replaces `state` and decorates created blocks with `popStart` when revealed. During an active drag, the dragged block's floor `x/y` are mutated live for rendering/layout; the next rules operation reads those positions and returns fresh block objects.
+- A single `requestAnimationFrame` loop computes `dt` (capped at 50 ms), calls `update(dt, now)` (camera glide unless holding a block, fx progress, particles, mirror effect decay, hint alpha), then `draw(now)`, which assembles a frame description (including the current `camera` and `viewport`) and calls `renderer3d.render(frame)`.
+- `renderer3d.render` reads only from the frame object and its persisted scene objects; it never mutates game state. It syncs the `THREE.PerspectiveCamera` and renderer size from the frame's camera/viewport, updates mirror, hint, block views, reflow fx, particles, then renders the scene.
+- All animations are time-based and use `performance.now()` for `popStart`/tap timestamps. `frame.time` is `nowMs / 1000`.
 
 ### 12.3 Action orchestration in `main.js`
 
@@ -846,27 +903,27 @@ Each action is a `perform*` function:
    - Guards: block exists, no `fx`.
    - `hideToast`, clear `lastTap`.
    - Computes left/right free spots below the mirror (`y = MIRROR_BOUNDS.maxY + 60 + height/2`; left centre `MIRROR.x − width/2 − 28`; right centre `MIRROR.x + width/2 + 28`), ignoring the dragged block; uses the original's new spot as an extra blocker for the twin.
-   - Calls `copyBlock`; replaces state; validates. Clears selection/toolbar, updates budget, hides both created ids, sets mirror flash, auto-fits, plays `copy`, sets `fx = copy` with items and optional full-mat toast, resets hint/idle timer.
+   - Calls `copyBlock`; replaces state; validates. Clears selection/toolbar, updates budget, hides both created ids, sets mirror flash, calls `requestFit()` so the camera glides to frame both copies, plays `copy`, sets `fx = copy` with items and optional full-mat toast, resets hint/idle timer.
 2. **performMerge(idA, idB)**
    - Guards distinct existing blocks, no `fx`.
-   - Weighted desired centre; free spot ignoring both. Captures source cell visuals before merging. Calls `mergeBlocks`; validates.
-   - Maps source cells (A then B) to target cells of the merged layout; hides merged id; clears selection; updates HUD; auto-fits; plays `merge`; sets `fx = reflow/merge`.
+   - Weighted desired centre; free spot ignoring both. Captures source cell visuals (`cellVisuals` returns `{ x, y: block.y, h: cell height above the mat, fill, outline }`) before merging. Calls `mergeBlocks`; validates.
+   - Maps source cells (A then B) to target cells of the merged layout, carrying `from.h` and `to.h`; hides merged id; clears selection; updates HUD; `requestFit()`; plays `merge`; sets `fx = reflow/merge`.
 3. **performSplit(blockId)**
    - Guards block value ≥ 2, no `fx`.
    - Computes low/high sizes and desired side-by-side spots around the block; free spots sequentially. Captures source cell visuals. Calls `splitBlock`; validates.
-   - Maps source cells to low/high target cells (target fills/outlines). Clears selection; updates HUD; auto-fits; plays `split`; sets `fx = reflow/split`.
+   - Maps source cells to low/high target cells (target fills/outlines, source and target heights). Clears selection; updates HUD; `requestFit()`; plays `split`; sets `fx = reflow/split`.
 4. **performKnockOff(blockId)**
    - Same structure as Split, but values are `block.value − 1` and `1`, calls `knockOneOff`, and sets `fx = reflow/knock`.
 5. **parkBlock(blockId)**
-   - Finds nearest free spot around the current position ignoring the block, updates its position, clears selection, auto-fits.
+   - Finds nearest free spot around the current position ignoring the block, updates its position, clears selection, calls `requestFit()` so the camera glides to include the parked block.
 6. **refuseCopy(block, preview)**
-   - Calls parkBlock; clears selection; sets mirror denied, shake (unless reduced motion); plays `deny`; shows refusal toast.
+   - Calls parkBlock; clears selection; sets mirror denied, shake (unless reduced motion); plays `deny`; shows refusal toast (showing the toast requests a fit with extra top padding so the message does not cover blocks).
 
 ### 12.4 Animation completion (`finishFx`)
 
 - `revealBlocks(ids, now)` clears `hiddenIds` and sets `popStart = now` on revealed blocks.
-- Copy: plays `pop`, spawns sparkle bursts at both blocks, updates best, speaks the copied value, optionally shows the full-mat toast.
-- Merge: plays `pop`, spawns a burst, updates best; if result is 100 → `handleHundredMade` (celebrate flag, record update, confetti, fanfare, celebration voice, queue 100 dialog); otherwise speaks the result value.
+- Copy: plays `pop`, spawns sparkle bursts at both blocks (height `particleHeight(value, 0.6)`), updates best, speaks the copied value, optionally shows the full-mat toast (which refits the camera with toast padding).
+- Merge: plays `pop`, spawns a burst at `particleHeight(value, 0.55)`, updates best; if result is 100 → `handleHundredMade` (celebrate flag, record update, confetti from `particleHeight(100, 0.55)`, fanfare, celebration voice, queue 100 dialog); otherwise speaks the result value.
 - Split / Knock: plays `pop`, spawns small bursts at both blocks, speaks the two result numbers (`speakSplit(lowValue, highValue)`).
 
 ### 12.5 Placement algorithm (`findFreeSpot`)
@@ -881,31 +938,59 @@ Inputs: `blocks`, `{ width, height, desired, ignoreIds?, extraRects?, world?, ga
 6. If no gap-free candidate exists (extremely crowded mat), choose the candidate with the smallest total actual overlap area with blockers (tie-break nearest desired); return the clamped desired point only if there are no candidates.
 7. Callers use `ignoreIds` and `extraRects` to place multiple blocks sequentially without overlap.
 
-`contentBounds(blocks, pad, mirrorBounds)` unions the mirror bounds + pad with each block's bounds expanded by pad on left/right/bottom and `pad + NUMBERLING.headroom` on top. `clampCenterToWorld` keeps whole footprints inside the margin. `blockAtPoint` applies the 58 CSS px minimum hit rule.
+`contentBounds(blocks, pad, mirrorBounds)` unions the mirror bounds + pad with each block's bounds expanded by pad on left/right/bottom and `pad + NUMBERLING.headroom` on top (used by the legacy 2D camera/tests). `clampCenterToWorld` keeps whole footprints inside the margin. `blockAtPoint` applies the 58 CSS px minimum hit rule in 2D world space (legacy, tested; the game uses `blockAtPoint3D`).
 
-### 12.6 Camera functions (`src/camera.js`)
+**3D helpers (`src/placement.js`):**
+
+- `blockScreenRect(block, cam)` — projects the eight corners of the block's standing volume (`x ± width/2`, `Y` from `SCENE3D.feetLift` to `SCENE3D.feetLift + rows × CELL`, `Z = y ± SCENE3D.thickness/2`) with `projectPoint` and returns `{ minX, minY, maxX, maxY }` in CSS px.
+- `blockAtPoint3D(blocks, cam, screenPoint, minScreenHit = 58)` — pads each block's screen rect symmetrically until both dimensions reach `minScreenHit`, keeps rects containing the point, and chooses the candidate with the largest world `y` (nearest the viewer), then largest `z`, then nearest projected centre.
+
+### 12.6 Camera functions
+
+**Active 3D camera (`src/camera3d.js`)** — see section 6.2 for the model and state shape:
+
+- Orientation and framing constants: `VIEW_3D`, `CONTENT_3D`.
+- `worldVolume3D(world, view)` — whole-mat reference volume.
+- `contentVolume3D(blocks, { margin })` — mirror + blocks + numberling headroom + margin.
+- `fitCamera3D(volume, viewport, padding, view)` — binary-search fit of all eight volume corners inside the padded viewport.
+- `fitCameraToBlocks(blocks, viewport, padding, options)` — content fit used by `requestFit`.
+- `makeCamera3D(viewport, padding, world, view)` — whole-mat fit (tests/reference).
+- `lerpCamera3D(from, to, t)` — blends `target` and `distance` at the same orientation and returns a complete camera state (including `pitchDeg`).
+- `projectPoint`, `rayFromScreen`, `screenToGround` — projection and pointer-ray maths.
+
+**Legacy 2D camera (`src/camera.js`)** — unit-tested, no longer wired to the UI:
 
 - `worldToScreen(cam, viewport, point)`, `screenToWorld(cam, viewport, point)`.
 - `fitCamera(content, viewport, padding, { maxFitZoom = 1.35 })`.
-- `clampCamera(cam, { world, minZoom, maxZoom })` — clamps zoom and clamps centre to `[0, worldW] × [0, worldH]`.
-- `panCamera(cam, viewport, dx, dy, limits)` — screen-pixel pan converted by zoom.
-- `zoomCameraAround(cam, viewport, screenPoint, factor, limits)` — keeps the world point fixed under the cursor (tested; the game uses its own equivalent `zoomAtGoal` for wheel to operate on `cameraGoal`).
+- `clampCamera(cam, { world, minZoom, maxZoom })`.
+- `panCamera(cam, viewport, dx, dy, limits)`.
+- `zoomCameraAround(cam, viewport, screenPoint, factor, limits)`.
 - `lerpCamera(from, to, t)`.
 
 ### 12.7 Debug API
 
-Enabled only when the URL has `?debug=1` (also disables service-worker registration). Exposes `window.__magicMirror`:
+Enabled when the URL has `?debug` (any value; also skips service-worker registration unless `sw` is also present, e.g. `?debug&sw`). Exposes `window.__magicMirror`:
 
-- `snapshot()` returns: visible blocks with world and screen positions, screen dimensions, values, z; `total`; `allValues`; hidden ids; mirror world/screen coordinates; current camera, goal, `fitZoom`, `zoom`; viewport/DPR; active `fx` type/kind/progress; `selectedId`; open dialog ids; `bestValue`; `celebrateHundred`; settings; `hintAlpha`; gesture; background pointer count; pinching; drag blockId/moved; particle count; split-button visible/disabled/label.
-- `setValues(values)` — test helper. Validates a non-empty array of integers 1–100 with sum ≤ 100, cancels gestures/voices, closes dialogs, clears fx/particles/selection/pending flags and rebuilds `state` from scratch. Each value is placed sequentially using `findFreeSpot` around desired points `(360 + (index % 4) × 480, 760 + floor(index / 4) × 310)`. It does not alter `bestValue`. Then updates HUD, snaps camera to fit, and returns the new snapshot. It is not used by normal gameplay.
+- `snapshot()` returns:
+  - `blocks`: visible blocks with `id, value, x, y, z`, `screen` (projected floor base), `faceScreen` (projected face centre on the front plane), `screenRect`, `screenWidth`, `screenHeight`;
+  - `total`, `allValues`, `hiddenIds`;
+  - `mirror`: `world { x, y }`, `screen` (projection of `(MIRROR.x, 200, MIRROR.y)`), `bottomScreen` (projection of floor at the mirror anchor);
+  - `camera`: `{ position, target, distance, fovDeg, pitchDeg, aspect, width, height }`; `goal`: `{ target, distance }`; `viewport { width, height, dpr }`;
+  - active `fx` type/kind/progress; `selectedId`; open dialog ids; `bestValue`; `celebrateHundred`; settings; `hintAlpha`; gesture; background pointer count; drag blockId/moved; particle count; split-button visible/disabled/label;
+  - `update`: `{ state, buttonVisible, highlighted, busy, label }`.
+- `setValues(values)` — test helper. Validates a non-empty array of integers 1–100 with sum ≤ 100, cancels gestures/voices, closes dialogs, clears fx/particles/selection/pending flags and rebuilds `state` from scratch. Each value is placed sequentially using `findFreeSpot` around desired points `(360 + (index % 4) × 480, 760 + floor(index / 4) × 310)`. It does not alter `bestValue`. Then updates HUD, snaps the camera (`requestFit({ snap: true })`), and returns the new snapshot. It is not used by normal gameplay.
+- `checkForUpdates()` → `updates.check({ manual: true })` (debug/test helper; resolves with the service worker check result and updates the button state/toasts).
+- `applyUpdate()` → `updates.apply()` (debug/test helper; refreshes the cache and reloads on success).
 
 ### 12.8 Event/UI wiring
 
-- DOM IDs: `stage` (canvas), `hud`, `budget`, `budgetFill`, `budgetText`, `toast`, `selectionBar`, `btnSplit`, `splitLabel`, `btnFit`, `btnSettings`, `btnReset`, `btnHelpClose`, `btnHowTo`, `btnSettingsClose`, `btnResetCancel`, `btnResetConfirm`, `btnHundredPlay`, `btnHundredReset`, and dialogs `helpDialog`, `settingsDialog`, `resetDialog`, `hundredDialog`.
+- DOM IDs: `stage` (canvas), `hud`, `budget`, `budgetFill`, `budgetText`, `toast`, `selectionBar`, `btnSplit`, `splitLabel`, `btnUpdate`, `btnInstall`, `btnSettings`, `btnReset`, `btnHelpClose`, `btnHowTo`, `btnSettingsClose`, `btnResetCancel`, `btnResetConfirm`, `btnHundredPlay`, `btnHundredReset`, and dialogs `helpDialog`, `settingsDialog`, `resetDialog`, `hundredDialog`. (There is no `btnFit`.)
 - Settings inputs: `optVoice`, `optSfx`, `optNumerals`, `optMotion`; record line `recordText`.
 - A single document click listener plays `tap` for enabled `<button>` elements.
 - Dialog backdrop clicks close the dialog; all dialogs share a `close` listener that finalizes help seen-state and calls `maybeShowHundredDialog`.
-- Canvas pointer listeners are non-passive for pointer events; wheel is explicitly `{ passive: false }` because it calls `preventDefault`.
+- `btnUpdate` click is handled by the update manager created at module load; `updates.attach(registration)` is called after service-worker registration succeeds. Install button wiring (`bindInstallPrompt`) is skipped in standalone display.
+- Canvas pointer listeners are non-passive for pointer events; wheel is `{ passive: false }` only so it can call `preventDefault()` (no zoom).
+- `index.html` defines the SVG symbol sprite (`i-install`, `i-update`, `i-star`, `i-settings`, `i-reset`, `i-scissors`) and the import map for `three` and `three/addons/` before the `<script type="module" src="./src/main.js">`.
 
 ### 12.9 Configuration constants reference
 
@@ -915,20 +1000,23 @@ Enabled only when the URL has `?debug=1` (also disables service-worker registrat
 | `CELL` | 72 |
 | `WORLD` | 30 × 18 cells (2160 × 1296), margin 26 |
 | `MIRROR` | centre (1080, 300), 348 × 392, trigger pad 46 |
+| `MIRROR_3D` | standHeight 78, frame 332 × 334 × 30 |
 | `START_POSITION` | (1080, 770) |
 | `NUMBERLING` | font 34.56, headroom 39.6, bob 2.8, lift 0.6 |
-| `TIMING` | reflow 480 ms, copy 620 ms, split 440 ms, knock 440 ms, pop 320 ms, fit 420 ms (declared), hint delay 3200 ms, double-tap 400 ms |
+| `SCENE3D` | feetLift 8.64, thickness 37.44, cellSize 66.96, dragLift 24.48 |
+| `VIEW_3D` | fov 32°, pitch 30°, near 60, far 40000, maxHeight 842, floorDrop 60 |
+| `CONTENT_3D` | margin 43.2 (`CELL × 0.6`), mirrorTop 460, mirrorHalfDepth 36 |
+| `TIMING` | reflow 480 ms, copy 620 ms, split 440 ms, knock 440 ms, pop 320 ms, fit 420 ms (declared; unused in 3D), hint delay 3200 ms, double-tap 400 ms |
 | `PLACEMENT_GAP` | `CELL × 0.54 = 38.88` |
-| Fit max zoom | 1.35 |
-| Manual max zoom | `min(3.2, max(2, fitZoom × 3.6))` |
-| Minimum manual zoom | `fitZoom` |
+| Camera glide | `1 − exp(−dt × 6.5)`; pause while holding a block; snap within 0.5 distance / 0.4 target |
+| Update timings (`UPDATE_TIMINGS`) | first check 2500 ms, interval 10 min, min recheck 60 s, tick 60 s, worker timeout 30 s |
 | Max DPR | 2 |
 | Hit target minimum | 58 CSS px |
 | Drag/tap threshold | 7 CSS px |
-| Edge auto-pan | 58 CSS px edge zone, 600 CSS px/s max, when zoomed > 3% above fit |
 | Blink | 4.3 s cycle, 180 ms duration |
 | Pop happy duration | 600 ms |
-| Longest toast | 4.2 s (copy refusal) |
+| Longest app toast | 4.2 s (copy refusal) |
+| Longest update toast | 3.8 s (failed update) |
 
 ---
 
@@ -936,38 +1024,37 @@ Enabled only when the URL has `?debug=1` (also disables service-worker registrat
 
 ### 13.1 Automated tests (`npm test`)
 
-69 tests, run with Node's built-in `node:test` and `node:assert/strict`; zero test dependencies.
+88 tests, run with Node's built-in `node:test` and `node:assert/strict`; zero test dependencies.
 
 | File | Tests | Coverage |
 |---|---|---|
 | `tests/layouts.test.mjs` | 23 | Every layout 1–100: cell count, bounds, portrait/square orientation, ≤10×10, fill/outline validity, caching, immutability; show shapes 1–20; colour sets 1–6/8/9; rainbow 7; Ten white/red; joined teens 11–19; exact placements for 11–19; Twenty; 21–99 composite colouring and 70s pale rainbow; 100 checkerboard; generated grid table and centred final row; palette parsing and errors; override precedence, uniform colour, palette override, invalid fallback; face anchors for 1–20, 100, generated layout, and fallback when an override breaks a pinned anchor; `defaultCellStyles` for all n. |
 | `tests/rules.test.mjs` | 17 | Initial state; copy totals/ids/positions/immutability; exact 100 budget boundaries; 100 not copyable; missing blocks; merge replacement/conservation/guards; building 100; knock-one-off values, positions, immutability, every n=2..100, One refusal; split values and edge cases; bringToFront; `validateState`; 14 randomised 220-step play sequences checking invariants and copy/merge/split conservation plus the split-all → copy-to-100 → merge-to-100 dead-end test. |
-| `tests/placement.test.mjs` | 15 | Block size/rect for 4 and 100; portrait base rectangles; rect overlap/area; mirror zone and centre checks including tall-block corner case; merge target picking/reach/tie-breaking; world clamping; free-spot desired-fit and avoidance; two copies near mirror; blocked-mat least-overlap fallback; crowded-mat large block; content bounds with numberling headroom; default gap vs numberling rise; topmost hit with minimum 58 CSS px hit area. |
-| `tests/camera.test.mjs` | 8 | Screen/world inverse; fit across five viewport sizes; zoom cap and padded centre; initial tablet composition; clamp; pan and edge clamps; zoom-around-point invariants; camera lerp. |
+| `tests/placement.test.mjs` | 15 | Block size/rect for 4 and 100; portrait base rectangles; rect overlap/area; mirror zone and centre checks including tall-block corner case; merge target picking/reach/tie-breaking; world clamping; free-spot desired-fit and avoidance; two copies near mirror; blocked-mat least-overlap fallback; crowded-mat large block; content bounds with numberling headroom; default gap vs numberling rise; topmost hit with minimum 58 CSS px hit area (2D legacy). |
+| `tests/camera.test.mjs` | 8 | Legacy 2D camera: screen/world inverse; fit across five viewport sizes; zoom cap and padded centre; initial tablet composition; clamp; pan and edge clamps; zoom-around-point invariants; camera lerp. |
+| `tests/camera3d.test.mjs` | 15 | 3D fixed camera: whole play volume framed inside HUD padding on tablet, desktop and portrait viewports; tight fit and constant 30° pitch; screen-to-ground round trip and orientation; ray direction; 100 blocks on screen anywhere; block face/mat hits and misses; nearer-viewer priority on overlap; 58 px touch padding on small viewports; face openness (blink/happy/surprised); content volume wraps mirror, blocks and numberling headroom with margin; camera closer for one block, further for galleries and One Hundred; every block inside padded bounds; toast padding backs the camera out; portrait framing; `lerpCamera3D` blends target/distance and stays finite. |
 | `tests/number-words.test.mjs` | 6 | Number names 0–100; every number token 1–100 known and well-formed; compound tens+units; word concatenation; phoneme table shape; diphthong glide target. |
+| `tests/updates.test.mjs` | 4 | Update button hidden in tabs until an update is ready, visible when available and highlighted; installed PWA always shows it with checking/available/updating busy/highlight states; unsupported environments hide it; update timings are sane (first check, recheck gap, interval, worker timeout). |
 
 Run with `npm test`. Test files use temporary in-memory mutations of `LAYOUT_OVERRIDES` and restore them in `finally`.
 
 ### 13.2 Browser verification performed (not committed as an automated suite)
 
-Ad-hoc headless Chromium sessions were used during development via CDP with mouse, wheel, and emulated touch events. Verified flows include:
+Ad-hoc headless Chromium sessions were used during development via CDP with mouse and emulated touch events, against local servers and the live GitHub Pages deployment. Verified flows include:
 
-- First-run help, settings, reset confirmation, and 100 celebration dialogs.
-- Copy One at the mirror, merge 1+1→2, copy Two, merge 2+2→4, and the same chain through 100.
-- Selected Split toolbar: 16→8+8, 64→32+32, 100→50+50, 11→5+6.
-- Mixed-style merges: 10+1→11, 12+8→20, 7+3→10, 10+10→20, 50+50→100 and 100 dialog start-again.
-- Budget refusal: 64 copy refused (toast with 128), 32s at total 96; second 32 copy refused; full-mat refusal with 50+50; block parked outside mirror.
-- Double-tap knock-off: 8→7+1, 100→99+1, real touch 6→5+1; One refused with toast; slow taps only select/deselect; first tap does not move the camera.
-- 100 Ones worst-case layout and crowd drag; debug placement took ~0.1 s.
-- Camera wheel zoom, background pan, Fit view, real two-finger pinch in/out, synthetic pinch clamp at fit zoom.
-- Settings toggles (voices off, numberlings off, persistence across reload) and record text.
-- Offline reload through the service worker after first load; `magic-mirror-v3` cache verified; offline page renders from cache.
-- Numberlings visually verified above every block, following a dragged 8, and hidden/re-enabled via Settings.
-- Tablet emulation 1280×800 DPR 2, portrait 800×1280, phone 412×915 HUD fit; help dialog fits without scrolling at 713 px viewport height.
+- **Gameplay in 3D:** copy One at the mirror, merge 1+1→2 (and 50+50→100 with dialog and confetti), select/split 2→1+1, double-tap knock-off 3→2+1, over-budget copy refusal with toast, and a 12-block gallery including 10, 12, 33 and the tens family (10, 20, 30, 40) rendered as standing rounded-cube characters with faces.
+- **Auto-framing camera:** camera settles on `cameraGoal` after each action; fixed 30° pitch and zero yaw; single One framed closer (distance ≈ 1560, One ≈ 78 px tall) than a 12-block gallery (≈ 2580) or One Hundred (≈ 2190, block ≈ 438 px tall); fixed view invariants hold after every action; every block's screen rect inside the viewport; camera pauses while holding a block; hint arc and mirror highlight visuals checked.
+- **Input:** mouse drag and real touch drag (CDP touch events, DPR 2, 1280×800 tablet emulation) copying One at the mirror; background tap deselects; no pan/pinch/wheel zoom.
+- **Offline:** service worker `magic-mirror-v6` precaches 24 assets + fingerprint baseline (25 entries); offline reload renders the game from cache.
+- **Update flow (local copy of the site with `?debug&sw`):** installed (standalone-emulated) PWA shows the update button in place of install; first automatic check and manual tap report “Magic Mirror is up to date.”; a changed `index.html` is detected via fingerprints (`available`, highlighted button, label “Update available — tap to update”); tapping the button refreshes the cache and reloads into the changed version; the refreshed baseline reports up to date; stopping the server gives the offline-check toast; a failed apply leaves the page and cached files untouched and stays ready to retry; restarting the server and tapping again succeeds. A normal browser tab hides the button while idle, discovers a change on its own silent 2.5 s check, shows the highlighted button, updates on tap, and hides the button again after reload.
+- **Live deployment:** GitHub Pages build checked out; site files served (including vendored Three.js files, `src/updates.js`, `sw.js` v6); headless check on the live URL confirmed the update button appears in place of install in standalone emulation and a tap reports “Magic Mirror is up to date.” after building the fingerprint baseline on Pages.
+- **UI/responsive:** 1280×800 DPR 2 tablet, 390×844 portrait, 1920×1080 and 800×1280 camera fits; settings, dialogs, HUD button layout with update/install/settings/reset slots.
+
+The original 2D-renderer browser verification (wheel zoom, pinch, Fit view, 2D flows) was performed on `main` before the 3D branch merged.
 
 ### 13.3 Remaining validation
 
-Real-device playtesting is still required for finger feel, double-tap timing tolerance for a child, audio loudness/character on tablet speakers, and long-session behaviour. A committed browser E2E test suite is not included (only pure-logic Node tests are in the repo).
+Real-device playtesting is still required for GPU performance and battery use on the tablet, finger feel through the 3D view, double-tap timing tolerance for a child, audio loudness/character on tablet speakers, real installed-PWA update behaviour (Chrome Android standalone install, update tapping), and long-session behaviour. A committed browser E2E test suite is not included (only pure-logic Node tests are in the repo; browser flows were exercised with ad-hoc headless Chrome scripts outside the repo).
 
 ---
 
@@ -981,6 +1068,8 @@ Real-device playtesting is still required for finger feel, double-tap timing tol
 - Exact BBC artwork, logos, fonts, music, or voice-actor recordings; Android TTS is not used.
 - Customisation UI for layouts (editing is via `src/layout-overrides.js`) or customisation UI for voice profiles.
 - Split-screen or simultaneous multi-block dragging (one active drag; extra fingers ignored).
+- Manual 3D camera controls (pan, pinch-zoom, wheel zoom, orbit, or a Fit view button); the camera only auto-frames.
+- Save/resume of the current mat across reloads or update reloads.
 
 ### Technical constraints and edge cases
 
@@ -989,10 +1078,12 @@ Real-device playtesting is still required for finger feel, double-tap timing tol
 - **Split/knock placement gap** for the two new pieces is 0.42 cell, narrower than the default resting gap; normal `findFreeSpot` clearance is still applied against other blocks. In a pathologically crowded mat, `findFreeSpot` falls back to the least-overlapping spot rather than refusing an action.
 - **Double-tap ambiguity:** a quick deselect-and-reselect on the same block within 400 ms is interpreted as a double-tap knock-off. Two deliberate taps should be slower than 400 ms, or the child can deselect by tapping the background.
 - **Numberlings in extremely dense scenes** (e.g. 100 Ones at minimum gap) sit between rows but can look visually busy; they are never hidden automatically. A slight bob at peak is within the reserved gap.
-- **Camera:** manual zoom cannot go below the current auto-fit zoom; manual pan/zoom is discarded on the next action. The selected toolbar overlays the bottom of the canvas and does not move the camera, so it can cover the bottom edge of a block positioned at the very bottom of the viewport.
+- **Camera:** one fixed viewing angle (30° elevation, 32° FOV, zero yaw) and no manual pan/zoom/orbit. Blocks standing directly in front of other blocks can overlap them on screen at this tilt (natural 3D depth). While holding a block the camera is frozen, so a block can be dragged to the edge of the frame; it is reframed on drop. The selected toolbar overlays the bottom of the canvas and does not move the camera, so it can cover the bottom edge of a block framed near the bottom of the viewport.
+- **3D rendering:** WebGL is required; there is no runtime fallback to the 2D renderer (the 2D renderer in `src/render.js` is kept only as face-art source and reference). Three.js is vendored unminified (about 2.1 MB across `three.module.js` and `three.core.js`), which is fine for local/LAN use and GitHub Pages but is larger than the rest of the app combined. Mat/character textures are generated canvases; the numberling and face sprites are drawn into 2D canvases each time their state changes. Portrait phones frame much smaller blocks than landscape tablets because the whole mirror + block volume must fit the narrow width.
 - **Audio:** voice synthesis has not been auditioned on a real tablet in this environment; it aims for characterful synthetic voices, not close actor likeness. Volume constants live in `audio.js`; voice profiles/phonemes live in `voice.js` and `number-words.js`.
-- **PWA:** install prompt, offline cache, fullscreen and wake lock depend on browser support and a secure context. The no-store development server (`serve.py`) is for local/LAN/tailnet use and is not HTTPS.
-- **Service worker:** the service worker itself is cached by the browser; changes to `sw.js` or the asset list require updating `CACHE_NAME` and reloading (potentially twice on first upgrade). Online asset updates are network-revalidated (`no-cache`) and written back to the active cache.
+- **PWA:** install prompt, offline cache, update checks, fullscreen and wake lock depend on browser support and a secure context. The no-store development server (`serve.py`) is for local/LAN/tailnet use and is not HTTPS, so the update button does not appear there; updates need HTTPS (GitHub Pages) or `localhost`. The update button is only shown in standalone display or when an update is ready; service workers are not registered under `?nosw` or plain `?debug`.
+- **Service worker:** the service worker script itself is cached by the browser; changes to `sw.js` or the asset list still require bumping `CACHE_NAME` (currently `magic-mirror-v6`). Asset changes under the same `sw.js` are detected through the fingerprint check without a bump. Precache, checks and cache refreshes fetch files sequentially because parallel service-worker fetches can stall against `serve.py`'s `no-store` responses. The vendored Three.js files are excluded from fingerprinting (a changed `sw.js` still triggers an update via `controllerchange`).
+- **Applying an update** reloads the page after caching the new files, so the current mat is lost and the game restarts from One. Update checks and apply need network access; offline checks show a toast and leave state unchanged.
 - **Milestone state:** `celebrateHundred` and the best record stay true after a 100 block is split or knocked apart, until Start again; the record text still celebrates that 100 was made.
 - **Browser APIs:** `<dialog>` and `Element.showModal` fall back to the `open` attribute if unavailable. Rounded rectangles are drawn with manual quadratic curves, so `CanvasRenderingContext2D.roundRect` support is not required. Older browsers without Pointer Events or Web Audio may degrade or fail.
 
@@ -1010,10 +1101,12 @@ Real-device playtesting is still required for finger feel, double-tap timing tol
 | Press block + move ≥ 7 px + release | Over another block (and mirror rule does not apply) | Merge |
 | Press block + move ≥ 7 px + release | Empty mat | Park at nearest free spot; deselect |
 | Tap background | No dialog, no fx | Deselect if selected |
-| Drag background one finger | Empty background | Pan after 7 px; deselect |
-| Pinch two fingers | Empty background | Zoom around midpoint, clamped; deselect |
-| Mouse wheel | Canvas, no dialog/fx | Zoom around cursor |
-| Tap **Fit view** | HUD | Auto-fit camera |
+| Drag background one finger | Empty background | Nothing (no pan; selection unchanged) |
+| Pinch two fingers | Canvas | Nothing (no zoom) |
+| Mouse wheel | Canvas | Nothing; default prevented so the page does not scroll |
+| Tap **Update** (idle) | HUD, installed PWA | Check now; if an update is found, refresh cache and reload; otherwise “up to date” or offline toast |
+| Tap highlighted **Update** | HUD, installed PWA or browser tab with update ready | Refresh cache and reload into the new version |
+| Tap **Install app** | HUD, browser tab when installable | Native install prompt (or iOS Share-sheet guidance) |
 | Tap **Settings** | HUD | Open Settings |
 | Tap **Start again** | HUD or 100 dialog | Confirmation (HUD) or immediate reset (100 dialog) |
 | Tap disabled **Split** button | Toolbar visible with One selected | Nothing (label “One can't split”) |
@@ -1048,8 +1141,14 @@ Key: `magicMirror.v1`.
 | Copy would exceed 100 from a lower total | “Too many for the mat! `n + n = nextTotal`, and the mat only holds 100. Try splitting `n` into smaller pieces.” | 4.2 s |
 | Successful copy fills the mat to total 100 (value < 100) | “The mat is full — 100 blocks! Merge them all to make One Hundred.” | 3.8 s |
 | Double-tap on One | “One is already a single block — there's nothing to knock off.” | 2.2 s |
+| Manual update check finds nothing | “Magic Mirror is up to date.” | 2.6 s |
+| Manual update check cannot reach the network | “Couldn't check for updates right now. You might be offline.” | 3.4 s |
+| Manual update check without a service worker (debug helper only) | “Updates aren't available in this preview.” | 2.6 s |
+| Update found from an installed-app tap | “Updating Magic Mirror…” | 2.6 s (followed by reload) |
+| Applying an update fails | “Couldn't update right now. Check the connection and try again.” | 3.8 s |
+| App just installed (existing) | “Magic Mirror is installed. Open it any time from your home screen.” | 4.2 s |
 
-Toasts are hidden by the next successful action, reset, debug reset, or when their timer expires. While visible in auto-camera mode, they reduce the available camera top padding so content stays clear.
+Toasts are hidden by the next successful action, reset, debug reset, or when their timer expires. While a toast is visible, the camera's top padding grows to clear it (and returns when it hides), so the auto-framed content is not covered; showing or hiding any toast (including update toasts) requests a camera fit unless a block is being held.
 
 ### 15.4 SFX and voice call sites
 
