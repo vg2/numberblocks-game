@@ -28,6 +28,7 @@ const ASSETS = [
   './src/render.js',
   './src/render3d.js',
   './src/rules.js',
+  './src/tts.js',
   './src/updates.js',
   './src/voice.js',
   './vendor/three/three.module.js',

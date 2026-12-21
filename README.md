@@ -2,7 +2,7 @@
 
 A small, private, offline-capable touch game made for a 10-inch Android tablet. Start with Numberblock One, copy blocks at the magic mirror, merge any two blocks by dropping one on another, split blocks in half, or knock one block off with a double-tap to make room. The whole mat holds **100 unit blocks**, so the journey ends when every piece has been merged into **One Hundred**.
 
-Everything is plain HTML, CSS, and JavaScript (plus locally vendored Three.js) with no build step, accounts, or analytics; the only network requests fetch the game's own files, including optional PWA update checks. All artwork is generated in code and all sounds and voices are synthesised at runtime. The full technical specification is in [`spec.md`](./spec.md).
+Everything is plain HTML, CSS, and JavaScript (plus locally vendored Three.js) with no build step, accounts, or analytics; the only network requests fetch the game's own files, including optional PWA update checks. All artwork is generated in code, all sounds are synthesised at runtime, and voices use the device's speech engine with a built-in synthesiser as fallback. The full technical specification is in [`spec.md`](./spec.md).
 
 > **3D renderer:** the game renders in 3D with [Three.js](https://threejs.org/) r187, vendored locally under `vendor/three/` (MIT licence). Characters are extruded rounded-cube blocks standing on a 3D mat with a 3D magic mirror, viewed from one fixed 30° angle by an auto-framing camera that sits close when there are few blocks and glides back as more arrive (no manual pan, pinch, orbit, or zoom). Gameplay, rules, layouts, audio, voices, HUD, dialogs, settings, and offline support are shared with the original 2D version. See [3D prototype](#3d-prototype) below. The original Canvas 2D renderer (`src/render.js`) is kept and still supplies the face artwork.
 
@@ -54,7 +54,7 @@ How detection works: the service worker stores a SHA-256 fingerprint of every ap
 | **Deselect** | Tap empty mat. |
 | **Look around** | Not in the 3D prototype — the camera aims itself at the mirror and every block, zooming in for a few blocks and out as they spread across the mat. Drag a block on the mat to move it; the pointer ray meets the mat under the block. |
 | **Start again** | The orange top-right button asks first, then returns to a single One. The "biggest block" record is kept. |
-| **Settings** | Voices, sound effects, numberlings, and Reduce Motion. |
+| **Settings** | Voices on/off and voice style, sound effects, numberlings, and Reduce Motion. |
 
 There is no timer, no losing, and no wrong move. A One cannot be split, and only the mirror can make new blocks; copying stops when the mat is full.
 
@@ -136,7 +136,8 @@ src/
   updates.js               PWA update manager: button states, scheduled checks, apply/reload
   number-words.js          English number names and phoneme tokens
   audio.js                 Web Audio sound effects and buses
-  voice.js                 formant-synthesis character voices
+  tts.js                   device text-to-speech voices (Web Speech API)
+  voice.js                 voice engine choice, synth fallback, formant character voices
 vendor/three/              vendored three.js r187 (three.module.js, three.core.js, RoundedBoxGeometry, licence)
 tests/                     Node tests for layouts, rules, placement, 2D/3D cameras, words, update button states
 ```
@@ -153,13 +154,14 @@ tests/                     Node tests for layouts, rules, placement, 2D/3D camer
 
 ## Voices and sound
 
-All audio is generated at runtime; there are no audio files.
+All audio is generated at runtime or spoken by the device's speech engine; there are no audio files.
 
 - **Sound effects** (`src/audio.js`): sparkle arpeggio for copying, a soft "boing" for merging, pops, a gentle refusal phrase, and a fanfare for 100.
-- **Voices** (`src/voice.js`): each number has a voice profile with its own pitch, vocal-tract size, speed, and vibrato. Numbers are spoken from phoneme-like tokens (vowels through three formant filters, consonants as short voiced or noise bursts). Number names cover every value from 1 to 100, including "twenty-one" and "one hundred".
+- **Device voices** (`src/tts.js`, default): uses the browser's Web Speech API, which on Android Chrome delegates to the tablet's installed TTS engine. It prefers local English voices so installed/offline play still works, reuses each number's formant profile for modest pitch/rate variation, and rotates through available English voices by number family. It falls back automatically to the cartoon synth if Web Speech is unsupported, has no English voice, or reports an error.
+- **Cartoon synth** (`src/voice.js`): each number has a voice profile with its own pitch, vocal-tract size, speed, and vibrato. Numbers are spoken from phoneme-like tokens (vowels through three formant filters, consonants as short voiced or noise bursts). Number names cover every value from 1 to 100, including "twenty-one" and "one hundred".
 - Voices speak the number on a copy, the result on a merge, the two parts on a split, and "One hundred — yay!" on the 100 milestone.
-- The synthesiser aims for cheerful, childlike cartoon voices. It does **not** reproduce the actual voice actors from the show, and the exact sound has not been auditioned on a real tablet in this environment. Volume and character are isolated in `voice.js` if they need tuning, and the small `speak*` entry points leave room for recorded clips later.
-- Android's built-in TTS is not used by default because its quality and offline availability vary by device.
+- **Settings → Voice style** chooses *Device voice* (default) or *Cartoon synth*; **Character voices** mutes all spoken output. Device TTS plays through the system media stream rather than the Web Audio voice bus, so muting or resetting cancels it directly.
+- The cartoon synthesiser aims for cheerful, childlike voices. It does **not** reproduce the actual voice actors from the show. Device voice quality and availability depend on the tablet's TTS engine and installed voices; the first utterance before voices load may fall back to the synth.
 
 ## What is deliberately not included
 

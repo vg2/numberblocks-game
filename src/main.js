@@ -45,6 +45,7 @@ import {
   playSfx,
 } from './audio.js';
 import {
+  setVoiceEngine,
   speakCelebration,
   speakNumber,
   speakSplit,
@@ -89,6 +90,7 @@ const hundredDialog = $('hundredDialog');
 const allDialogs = [helpDialog, settingsDialog, resetDialog, hundredDialog];
 
 const optVoice = $('optVoice');
+const optVoiceEngine = $('optVoiceEngine');
 const optSfx = $('optSfx');
 const optNumerals = $('optNumerals');
 const optMotion = $('optMotion');
@@ -116,6 +118,7 @@ function loadProfile() {
     bestValue: 1,
     settings: {
       voice: true,
+      voiceEngine: 'tts',
       sfx: true,
       numerals: true,
       reduceMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
@@ -133,6 +136,7 @@ function loadProfile() {
         : 1,
       settings: {
         voice: parsed.settings?.voice !== false,
+        voiceEngine: parsed.settings?.voiceEngine === 'synth' ? 'synth' : 'tts',
         sfx: parsed.settings?.sfx !== false,
         numerals: parsed.settings?.numerals !== false,
         reduceMotion: typeof parsed.settings?.reduceMotion === 'boolean'
@@ -1326,6 +1330,7 @@ function frame(nowMs) {
 
 function syncSettingsUI() {
   optVoice.checked = settings.voice;
+  optVoiceEngine.value = settings.voiceEngine;
   optSfx.checked = settings.sfx;
   optNumerals.checked = settings.numerals;
   optMotion.checked = settings.reduceMotion;
@@ -1396,6 +1401,12 @@ function bindUI() {
     settings.voice = optVoice.checked;
     if (!settings.voice) stopVoice();
     configureAudio({ voice: settings.voice });
+    saveProfile();
+  });
+
+  optVoiceEngine.addEventListener('change', () => {
+    settings.voiceEngine = optVoiceEngine.value === 'synth' ? 'synth' : 'tts';
+    setVoiceEngine(settings.voiceEngine);
     saveProfile();
   });
 
@@ -1657,6 +1668,7 @@ function installDebugApi() {
 
 function start() {
   installAudioUnlock(window);
+  setVoiceEngine(settings.voiceEngine);
   configureAudio({ sfx: settings.sfx, voice: settings.voice });
 
   resizeCanvas();

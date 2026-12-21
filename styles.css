@@ -646,6 +646,26 @@ dialog.sheet.celebrate {
   line-height: 1.35;
 }
 
+select.voice-select {
+  flex: 0 1 170px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1.5px solid #d8e1ec;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #1e293b;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+select.voice-select:focus-visible {
+  outline: 3px solid #8b5cf6;
+  outline-offset: 2px;
+}
+
 input.switch {
   position: relative;
   flex: 0 0 auto;

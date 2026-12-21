@@ -10,14 +10,16 @@
  * actor. The only public entry points are the speak* helpers and stopVoice().
  */
 
-import { getVoiceBus } from './audio.js';
+import { getVoiceBus, isVoiceEnabled } from './audio.js';
 import {
   CONSONANTS,
   PAUSE_DURATION,
   VOWELS,
   numberTokens,
+  numberWord,
   wordsTokens,
 } from './number-words.js';
+import { speakWithTts, stopSpeech } from './tts.js';
 
 export const VOICE_PROFILES = Object.freeze({
   1: { pitch: 432, formant: 1.24, rate: 1.08, vibrato: 16, vibratoRate: 6.1, tilt: 0.07 },
@@ -70,8 +72,22 @@ export function profileFor(n) {
 }
 
 let activeUtterance = null;
+let voiceEngine = 'tts';
 
-export function stopVoice() {
+/** Choose the voice backend: 'tts' (device speech with synth fallback) or 'synth'. */
+export function setVoiceEngine(engine) {
+  const next = engine === 'synth' ? 'synth' : 'tts';
+  if (next === voiceEngine) return voiceEngine;
+  voiceEngine = next;
+  stopVoice();
+  return voiceEngine;
+}
+
+export function getVoiceEngine() {
+  return voiceEngine;
+}
+
+function fadeActiveSynth() {
   const busInfo = getVoiceBus();
   if (!busInfo || !activeUtterance) return;
   const now = busInfo.ctx.currentTime;
@@ -82,6 +98,11 @@ export function stopVoice() {
     // The utterance may already have finished and been disconnected.
   }
   activeUtterance = null;
+}
+
+export function stopVoice() {
+  stopSpeech();
+  fadeActiveSynth();
 }
 
 function beginUtterance(busInfo) {
@@ -261,8 +282,7 @@ function scheduleTokens(busInfo, tokens, profile, options = {}) {
   return tail;
 }
 
-/** Say a number using its character voice. */
-export function speakNumber(n, options = {}) {
+function speakNumberSynth(n, options = {}) {
   const busInfo = getVoiceBus();
   if (!busInfo) return 0;
   try {
@@ -273,8 +293,7 @@ export function speakNumber(n, options = {}) {
   }
 }
 
-/** Say two numbers, e.g. the two pieces after a split. */
-export function speakSplit(low, high) {
+function speakSplitSynth(low, high) {
   const busInfo = getVoiceBus();
   if (!busInfo) return 0;
   try {
@@ -286,8 +305,7 @@ export function speakSplit(low, high) {
   }
 }
 
-/** A short celebratory line for the 100 milestone. */
-export function speakCelebration() {
+function speakCelebrationSynth() {
   const busInfo = getVoiceBus();
   if (!busInfo) return 0;
   try {
@@ -297,4 +315,59 @@ export function speakCelebration() {
     console.warn('[Magic Mirror] Voice failed:', error);
     return 0;
   }
+}
+
+function shouldUseTts() {
+  return voiceEngine === 'tts' && isVoiceEnabled();
+}
+
+/** Say a number using its character voice. */
+export function speakNumber(n, options = {}) {
+  if (shouldUseTts()) {
+    fadeActiveSynth();
+    const text = numberWord(n);
+    const started = speakWithTts(text, {
+      number: n,
+      profile: profileFor(n),
+      rateScale: options.rateScale ?? 1,
+      onUnavailable: () => speakNumberSynth(n, options),
+    });
+    if (started) return 0;
+  }
+  stopSpeech();
+  return speakNumberSynth(n, options);
+}
+
+/** Say two numbers, e.g. the two pieces after a split. */
+export function speakSplit(low, high) {
+  if (shouldUseTts()) {
+    fadeActiveSynth();
+    const text = `${numberWord(low)}, ${numberWord(high)}`;
+    const started = speakWithTts(text, {
+      number: low,
+      profile: profileFor(low),
+      rateScale: 1.04,
+      onUnavailable: () => speakSplitSynth(low, high),
+    });
+    if (started) return 0;
+  }
+  stopSpeech();
+  return speakSplitSynth(low, high);
+}
+
+/** A short celebratory line for the 100 milestone. */
+export function speakCelebration() {
+  if (shouldUseTts()) {
+    fadeActiveSynth();
+    const text = `${numberWord(100)}! Yay!`;
+    const started = speakWithTts(text, {
+      number: 100,
+      profile: profileFor(100),
+      rateScale: 0.98,
+      onUnavailable: () => speakCelebrationSynth(),
+    });
+    if (started) return 0;
+  }
+  stopSpeech();
+  return speakCelebrationSynth();
 }

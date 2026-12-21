@@ -3,7 +3,7 @@
 **Status:** Implemented on `main`, version 1.1.0 (3D Three.js renderer, auto-framing camera, installed-PWA updates)  
 **Spec date:** 2026-12-20  
 **Primary target:** 10-inch Android tablet, landscape, touch input, Chrome  
-**Project:** Private, non-commercial fan game inspired by BBC *Numberblocks*. All artwork is drawn in code (2D face artwork, 3D geometry, canvas textures) and all sounds/voices are synthesised at runtime; no BBC images, video, fonts, music, or voice clips are included.
+**Project:** Private, non-commercial fan game inspired by BBC *Numberblocks*. All artwork is drawn in code (2D face artwork, 3D geometry, canvas textures), all sounds are synthesised at runtime, and voices use device text-to-speech with a built-in synthesiser fallback; no BBC images, video, fonts, music, or voice clips are included.
 
 ---
 
@@ -700,8 +700,9 @@ Built in `buildMirror()` in `render3d.js` around the floor anchor `(MIRROR.x, 0,
 
 ### 9.1 Audio engine
 
-- Entirely Web Audio; no audio files. `AudioContext` is created lazily on the first user gesture via `installAudioUnlock(window)` (capture-phase `pointerdown`/`keydown`), and resumed if suspended.
+- Web Audio for all sound effects and the built-in voice synth; no audio files. `AudioContext` is created lazily on the first user gesture via `installAudioUnlock(window)` (capture-phase `pointerdown`/`keydown`), and resumed if suspended.
 - Graph: master gain (`0.85`) → destination. Separate buses: SFX (`0.62`) and Voice (`0.92`), each gain-muted smoothly with `setTargetAtTime` when toggled in Settings.
+- Device TTS (Web Speech API) plays through the system media stream, not through this graph; `isVoiceEnabled()` gates it and `stopVoice()` cancels it on mute/reset/engine change.
 - One second of white noise is generated once and reused for noise bursts/sparkles.
 - Helpers: `tone` (oscillator + exponential envelope, optional pitch glide, pan), `noise` (buffer source + biquad filter + envelope).
 
@@ -721,8 +722,10 @@ Built in `buildMirror()` in `render3d.js` around the floor anchor `(MIRROR.x, 0,
 
 ### 9.3 Voice synthesis
 
-Implemented in `src/voice.js` using pure data tables from `src/number-words.js`.
+Device TTS lives in `src/tts.js`; the synth fallback and engine routing live in `src/voice.js`, using pure data tables from `src/number-words.js`.
 
+- **Engine choice:** `setVoiceEngine('tts' | 'synth')`, persisted as `settings.voiceEngine` (default `'tts'`). `'tts'` tries device speech first and falls back to the built-in synth whenever Web Speech is unsupported, no English voice is loaded, `speak()` throws, or an asynchronous speech error occurs. `'synth'` always uses the built-in formant synthesiser. `Character voices` off gates both paths.
+- **Device TTS (`src/tts.js`):** uses `window.speechSynthesis` / `SpeechSynthesisUtterance`. Voices refresh on `voiceschanged` and each call; English voices are ranked with local (`localService === true`) first, then `en-GB`, `en-US`, other `en-*`. Numbers 1–10, tens families and 100 rotate deterministically through available English voices. Pitch is `profile.pitch / 330` clamped to `0.78..1.25`; rate is `profile.rate × rateScale × 0.96` clamped to `0.75..1.25`. Number text comes from `numberWord(n)`; Split speaks `"low, high"`, celebration speaks `"one hundred! Yay!"`. A new utterance cancels the previous one; if speech was already active the replacement starts after a 40 ms settle delay to avoid a Chrome Android cancel/speak drop. Async errors other than `canceled`/`interrupted` trigger the synth fallback once unless superseded.
 - **Words / phonemes:** all numbers 1–100 have English names (`one` … `ninety-nine`, `one hundred`). Validated token sequences (vowels in `VOWELS`, consonants in `CONSONANTS`, `_` = 55 ms pause) are supplied for every word.
 - **Voice profiles:** per-character profile for 1–10 with distinct pitch, formant scale, rate, vibrato depth/rate and dry-source mix. Numbers 11–99 map by tens family to a base profile with slightly lower pitch/formants/rate for larger families; 100 uses the Ten-family profile lowered further. Examples: One 432 Hz / formant 1.24 / rate 1.08; Four 264 Hz / 1.06 / 0.96; Seven 398 Hz / 1.22 / 1.10; Ten 232 Hz / 1.02 / 0.94.
 - **Voiced tokens:** sawtooth oscillator with a small pitch rise/fall contour and optional vibrato LFO (cents) feeding three parallel band-pass formant filters (Q 5.2, 7.5, 9; gains 1, 0.6, 0.36) plus a small dry mix, through an attack/sustain/release gain envelope. Diphthongs glide between two formant targets.
@@ -733,8 +736,9 @@ Implemented in `src/voice.js` using pure data tables from `src/number-words.js`.
   - `speakNumber(n, options)` — number names for copies and merge results.
   - `speakSplit(low, high)` — two number names for Split and Knock-off results.
   - `speakCelebration()` — “one hundred — yay!”.
-  - `stopVoice()` — fades the active utterance (used on mute/reset).
-- **Limitations:** this is a characterful formant synthesiser, not a clone of the show's voice actors. Android TTS is not used. Voice character/volume is isolated in `voice.js` for tuning; the public `speak*` functions leave room for recorded clips later.
+  - `stopVoice()` — cancels device speech and fades the active synth utterance (used on mute/reset/engine change).
+  - `setVoiceEngine(engine)` / `getVoiceEngine()` — choose or read the active backend.
+- **Limitations:** the synth is a characterful formant synthesiser, not a clone of the show's voice actors. Device TTS quality, voice count and offline availability depend on the tablet's installed TTS engine; per-number character variety is limited to modest pitch/rate offsets and whichever English voices exist. Voices are not routed through the Web Audio voice bus, so device speech relies on system media volume and is cancelled directly on mute/reset. Voice character/volume is isolated in `voice.js` for tuning; the public `speak*` functions leave room for recorded clips later.
 
 ---
 
@@ -756,7 +760,7 @@ Implemented in `src/voice.js` using pure data tables from `src/number-words.js`.
 | Dialog | Opened by | Contents / actions |
 |---|---|---|
 | **How to play** | First run automatically (if `seenHelp` false); Settings → How to play | Title “Magic Mirror”; four icon/tile steps: copy at mirror (1→1+1), merge (2+1→3), take apart (8→7+1, text mentions Split halving and double-tap knock-off), fill the mat (100). Fineprint explains no timer/losing, Start again, Settings. Single button “Let's play” (first run) or “Got it” (reopened). Closing sets `seenHelp = true` and saves. |
-| **Settings** | HUD sliders button | Kicker “For grown-ups”, title “Settings”; four switch rows: Character voices, Sound effects, Numberlings, Reduce motion. Record line “Biggest block so far: X” (plus “— you made One Hundred!” when `celebrateHundred`). Buttons: How to play, Done. |
+| **Settings** | HUD sliders button | Kicker “For grown-ups”, title “Settings”; four switch rows (Character voices, Sound effects, Numberlings, Reduce motion) plus a Voice style select (Device voice / Cartoon synth) after Character voices. Record line “Biggest block so far: X” (plus “— you made One Hundred!” when `celebrateHundred`). Buttons: How to play, Done. |
 | **Reset confirmation** | HUD reset button | “Start again from One?” / “Everything on the mat will go back to a single One. Nothing else changes.” Buttons: Keep playing (safe default focus), Start again. |
 | **100 celebration** | Merge producing 100 | Gold 100 badge, kicker “Amazing!”, title “You made One Hundred!”, descriptive line. Buttons: Play with 100, Start again. Backdrop click acts like Play with 100. |
 
@@ -764,7 +768,8 @@ Implemented in `src/voice.js` using pure data tables from `src/number-words.js`.
 
 | Setting | Internal key | Default | Effect |
 |---|---|---|---|
-| Character voices | `settings.voice` | true (or saved) | Voice bus target volume; turning off calls `stopVoice()` and mutes voices. |
+| Character voices | `settings.voice` | true (or saved) | Voice output on/off; turning off calls `stopVoice()` (cancels device TTS and fades synth) and mutes the voice bus. |
+| Voice style | `settings.voiceEngine` | `'tts'` (or saved) | `'tts'` = device Web Speech with automatic synth fallback; `'synth'` = built-in cartoon formant synth. Changing stops any active voice. |
 | Sound effects | `settings.sfx` | true | SFX bus target volume; turning on plays a short select confirmation. |
 | Numberlings | `settings.numerals` | true | Draws/hides the floating black number above every character. |
 | Reduce motion | `settings.reduceMotion` | `prefers-reduced-motion` at first run | Camera snaps instead of gliding; copy/reflow durations shortened (180/160 ms); no copy hop, reflow lift or pop scale in 3D; no confetti (replaced with a small sparkle burst); no numberling bob; no mirror shake, halo scale/tint/plus pulsing, finial pulse or hint dot march; hint alpha snaps; CSS transitions/animations (including update-button pulse/spin) reduced via the media query. |
@@ -774,7 +779,7 @@ All settings write immediately to `localStorage`.
 ### 10.4 Saved profile
 
 - Key: `magicMirror.v1`.
-- Saved shape: `{ seenHelp: boolean, bestValue: integer 1..100, settings: { voice, sfx, numerals, reduceMotion } }`.
+- Saved shape: `{ seenHelp: boolean, bestValue: integer 1..100, settings: { voice, voiceEngine, sfx, numerals, reduceMotion } }`; `voiceEngine` is `'tts'` or `'synth'` (anything else loads as `'tts'`).
 - Loaded at startup with validation/fallbacks; `reduceMotion` defaults to the OS `prefers-reduced-motion` value if no profile exists. Unreadable or invalid data falls back to defaults with a console warning.
 - Reads/writes are wrapped in try/catch; storage failure never blocks play.
 - Not saved: current blocks/positions, selection, current total, particles, made-number history, sound context state, or anything about pending updates. A reload (including the reload performed when applying an update) always starts from One. Best record and settings persist across resets, reloads and new sessions.
@@ -805,8 +810,8 @@ All settings write immediately to `localStorage`.
 ### 11.2 Service worker
 
 - Cache name: `magic-mirror-v6`.
-- Precache list (`ASSETS`, 24 entries): `./`, `./index.html`, `./styles.css`, `./manifest.webmanifest`, the three icons, all 14 `src/*.js` modules (`audio`, `camera`, `camera3d`, `config`, `layout-overrides`, `layouts`, `main`, `number-words`, `placement`, `render`, `render3d`, `rules`, `updates`, `voice`), and the three vendored Three.js files (`vendor/three/three.module.js`, `three.core.js`, `addons/geometries/RoundedBoxGeometry.js`).
-- **Fingerprint baseline:** the 21 non-vendor assets (`WATCHED = ASSETS` minus `./vendor/…`) are hashed with SHA-256 (`crypto.subtle.digest`) and stored as JSON `{ files: { asset: hexHash }, savedAt }` in the same cache under a synthetic key `META_URL = new URL('./__asset-fingerprints__', registration.scope).href`. A cache therefore holds 25 entries (24 assets + baseline).
+- Precache list (`ASSETS`, 25 entries): `./`, `./index.html`, `./styles.css`, `./manifest.webmanifest`, the three icons, all 15 `src/*.js` modules (`audio`, `camera`, `camera3d`, `config`, `layout-overrides`, `layouts`, `main`, `number-words`, `placement`, `render`, `render3d`, `rules`, `tts`, `updates`, `voice`), and the three vendored Three.js files (`vendor/three/three.module.js`, `three.core.js`, `addons/geometries/RoundedBoxGeometry.js`).
+- **Fingerprint baseline:** the 22 non-vendor assets (`WATCHED = ASSETS` minus `./vendor/…`) are hashed with SHA-256 (`crypto.subtle.digest`) and stored as JSON `{ files: { asset: hexHash }, savedAt }` in the same cache under a synthetic key `META_URL = new URL('./__asset-fingerprints__', registration.scope).href`. A cache therefore holds 26 entries (25 assets + baseline).
 - **Install / precache:** `precache()` fetches every asset with `cache: 'no-store'` one at a time (sequential on purpose: parallel fetches issued from inside a service worker can stall against simple static servers, including `serve.py` with its `no-store` headers), hashes each watched file, and only after all downloads succeed writes the responses and baseline into the cache. Install waits for `precache()` then calls `skipWaiting()`. Activate deletes caches whose name is not `CACHE_NAME` and calls `clients.claim()`.
 - **Fetch** (same-origin GET only): unchanged network-first using `fetch(request, { cache: 'no-cache' })`; successful responses are cloned and written back to the current cache. On failure, serve `caches.match(request)`; if that misses and the request is a navigation, serve cached `./index.html`; otherwise `Response.error()`. Cross-origin and non-GET requests are not intercepted.
 - **Messages** (`event.ports[0]` reply channel):
@@ -866,7 +871,8 @@ src/
   updates.js              PWA update manager: button presentation, scheduled checks, apply/reload, toasts
   number-words.js         number names, word→phoneme tokens, vowel/consonant tables, pause duration
   audio.js                Web Audio graph, SFX synthesis, category buses, unlock helper
-  voice.js                formant voice profiles, token scheduler, speakNumber/speakSplit/speakCelebration/stopVoice
+  tts.js                  device speech backend: voice ranking, profile-to-pitch/rate mapping, cancellation, fallback hooks
+  voice.js                voice engine routing + fallback, formant profiles/scheduler, speakNumber/speakSplit/speakCelebration/stopVoice
 
 tests/
   camera.test.mjs         8 tests (2D camera maths)
@@ -875,6 +881,7 @@ tests/
   number-words.test.mjs   6 tests
   placement.test.mjs      15 tests
   rules.test.mjs          17 tests
+  tts.test.mjs            4 tests (voice ranking/selection, pitch/rate bounds)
   updates.test.mjs        4 tests (update button presentation, timings)
 ```
 
@@ -1065,7 +1072,7 @@ Real-device playtesting is still required for GPU performance and battery use on
 - Target challenges (“Can you make 37?”), a 100-chart collection screen, stickers, achievements, or guided levels.
 - Undo/redo, save/resume of the current mat, multiple save slots.
 - Accounts, cloud sync, analytics, telemetry, multiplayer, or any network API.
-- Exact BBC artwork, logos, fonts, music, or voice-actor recordings; Android TTS is not used.
+- Exact BBC artwork, logos, fonts, music, or voice-actor recordings; device TTS uses the tablet's system voices only.
 - Customisation UI for layouts (editing is via `src/layout-overrides.js`) or customisation UI for voice profiles.
 - Split-screen or simultaneous multi-block dragging (one active drag; extra fingers ignored).
 - Manual 3D camera controls (pan, pinch-zoom, wheel zoom, orbit, or a Fit view button); the camera only auto-frames.
@@ -1080,7 +1087,7 @@ Real-device playtesting is still required for GPU performance and battery use on
 - **Numberlings in extremely dense scenes** (e.g. 100 Ones at minimum gap) sit between rows but can look visually busy; they are never hidden automatically. A slight bob at peak is within the reserved gap.
 - **Camera:** one fixed viewing angle (30° elevation, 32° FOV, zero yaw) and no manual pan/zoom/orbit. Blocks standing directly in front of other blocks can overlap them on screen at this tilt (natural 3D depth). While holding a block the camera is frozen, so a block can be dragged to the edge of the frame; it is reframed on drop. The selected toolbar overlays the bottom of the canvas and does not move the camera, so it can cover the bottom edge of a block framed near the bottom of the viewport.
 - **3D rendering:** WebGL is required; there is no runtime fallback to the 2D renderer (the 2D renderer in `src/render.js` is kept only as face-art source and reference). Three.js is vendored unminified (about 2.1 MB across `three.module.js` and `three.core.js`), which is fine for local/LAN use and GitHub Pages but is larger than the rest of the app combined. Mat/character textures are generated canvases; the numberling and face sprites are drawn into 2D canvases each time their state changes. Portrait phones frame much smaller blocks than landscape tablets because the whole mirror + block volume must fit the narrow width.
-- **Audio:** voice synthesis has not been auditioned on a real tablet in this environment; it aims for characterful synthetic voices, not close actor likeness. Volume constants live in `audio.js`; voice profiles/phonemes live in `voice.js` and `number-words.js`.
+- **Audio:** the built-in synth aims for characterful cartoon voices, not close actor likeness; device TTS quality, voice availability and offline behaviour depend on the tablet's installed engine, and its output is not routed through the Web Audio voice bus. Volume constants live in `audio.js`; TTS voice ranking and mapping live in `tts.js`; voice profiles/phonemes live in `voice.js` and `number-words.js`.
 - **PWA:** install prompt, offline cache, update checks, fullscreen and wake lock depend on browser support and a secure context. The no-store development server (`serve.py`) is for local/LAN/tailnet use and is not HTTPS, so the update button does not appear there; updates need HTTPS (GitHub Pages) or `localhost`. The update button is only shown in standalone display or when an update is ready; service workers are not registered under `?nosw` or plain `?debug`.
 - **Service worker:** the service worker script itself is cached by the browser; changes to `sw.js` or the asset list still require bumping `CACHE_NAME` (currently `magic-mirror-v6`). Asset changes under the same `sw.js` are detected through the fingerprint check without a bump. Precache, checks and cache refreshes fetch files sequentially because parallel service-worker fetches can stall against `serve.py`'s `no-store` responses. The vendored Three.js files are excluded from fingerprinting (a changed `sw.js` still triggers an update via `controllerchange`).
 - **Applying an update** reloads the page after caching the new files, so the current mat is lost and the game restarts from One. Update checks and apply need network access; offline checks show a toast and leave state unchanged.
@@ -1123,6 +1130,7 @@ Real-device playtesting is still required for GPU performance and battery use on
   "bestValue": 100,
   "settings": {
     "voice": true,
+    "voiceEngine": "tts",
     "sfx": true,
     "numerals": true,
     "reduceMotion": false

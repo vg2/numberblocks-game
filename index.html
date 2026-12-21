@@ -145,8 +145,15 @@
 
       <div class="setting-list">
         <label class="setting" for="optVoice">
-          <span><strong>Character voices</strong><small>Synthesised voices say number names aloud.</small></span>
+          <span><strong>Character voices</strong><small>Say number names aloud when blocks change.</small></span>
           <input id="optVoice" class="switch" type="checkbox" checked>
+        </label>
+        <label class="setting" for="optVoiceEngine">
+          <span><strong>Voice style</strong><small>Device voice uses the tablet's speech and falls back to the built-in synth.</small></span>
+          <select id="optVoiceEngine" class="voice-select">
+            <option value="tts">Device voice</option>
+            <option value="synth">Cartoon synth</option>
+          </select>
         </label>
         <label class="setting" for="optSfx">
           <span><strong>Sound effects</strong><small>Pops, sparkles and celebrations.</small></span>

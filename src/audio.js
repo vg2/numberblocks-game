@@ -79,6 +79,11 @@ export function getNoiseBuffer() {
   return noiseBuffer;
 }
 
+/** Whether spoken number names are enabled (gates both synth and device TTS). */
+export function isVoiceEnabled() {
+  return flags.voice;
+}
+
 /** Returns the graph pieces for the voice synth, or null if muted/not ready. */
 export function getVoiceBus() {
   if (!ctx || !voiceBus || !flags.voice) return null;
