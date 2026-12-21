@@ -89,8 +89,8 @@ test('screenToGround is the inverse of projecting a mat point', () => {
   const cam = makeCamera3D(TABLET, TABLET_PAD);
   const points = [
     { x: 0, y: 0 },
-    { x: 1080, y: 770 },
-    { x: 2160, y: 1296 },
+    { x: START_POSITION.x, y: START_POSITION.y },
+    { x: WORLD.width, y: WORLD.height },
     { x: 350, y: 1200 },
     { x: 1800, y: 200 },
   ];

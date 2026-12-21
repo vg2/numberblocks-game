@@ -7,10 +7,10 @@ export const CELL = 72;
 
 /** The region blocks may occupy. The camera may show a little beyond it. */
 export const WORLD = Object.freeze({
-  cols: 30,
-  rows: 18,
-  width: 30 * CELL,
-  height: 18 * CELL,
+  cols: 40,
+  rows: 24,
+  width: 40 * CELL,
+  height: 24 * CELL,
   margin: 26,
 });
 

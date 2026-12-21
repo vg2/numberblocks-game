@@ -340,7 +340,7 @@ World coordinates stay in the 2D game's mat pixels; the 3D scene maps world `(x,
 | Constant | Value | Notes |
 |---|---|---|
 | `CELL` | 72 world px | Unit block pitch; characters are sized in whole cells. |
-| `WORLD` | 30 × 18 cells = 2160 × 1296 world px | Logical floor region blocks may occupy. |
+| `WORLD` | 40 × 24 cells = 2880 × 1728 world px | Logical floor region blocks may occupy. |
 | `WORLD.margin` | 26 world px | Blocks must stay this far inside the world bounds. |
 | `MIRROR.x, y` | 1080, 300 | Standing mirror floor anchor (back-centre of the mat). |
 | `MIRROR.width, height` | 348 × 392 | 2D mirror bounds used for copy positions and the drop zone. 3D mirror: `MIRROR_3D = { standHeight: 78, frameWidth: 332, frameHeight: 334, frameDepth: 30 }`. |
@@ -592,7 +592,7 @@ Commented examples ship in `src/layout-overrides.js`: a uniform-colour 11, a def
 - `<canvas id="stage">` fills the viewport; `createRenderer3D(canvas)` (`src/render3d.js`) creates a `THREE.WebGLRenderer` with antialiasing, `PCFShadowMap` shadows (2048×2048 map), `SRGBColorSpace` output and `NeutralToneMapping` at exposure 1.04.
 - Every frame the renderer syncs its `PerspectiveCamera` from the frame's camera state (fov, aspect, near, far, position, lookAt target) and resizes itself when viewport size or DPR changes (`setPixelRatio(min(2, DPR))`, `setSize(width, height, false)` — CSS size stays 100%).
 - `scene.background` is a vertical gradient texture (cream `#fbf4e4` → pale blue `#eaf4fb` → lavender `#e4e8fb`).
-- Lighting: `HemisphereLight(0xffffff, 0xb9c3e8, 1.6)` plus a shadow-casting `DirectionalLight(0xfff4e0, 2.3)` positioned at `(WORLD.width/2 − 900, 3000, WORLD.height/2 + 1700)` aiming at the mat centre; orthographic shadow camera ±1750, near 100, far 9000, bias −0.0005, normalBias 16.
+- Lighting: `HemisphereLight(0xffffff, 0xb9c3e8, 1.6)` plus a shadow-casting `DirectionalLight(0xfff4e0, 2.3)` positioned at `(WORLD.width/2 − 900, 3000, WORLD.height/2 + 1700)` aiming at the mat centre; orthographic shadow camera ±`ceil(hypot(WORLD.width, WORLD.height) × 0.7)` (currently ±2351), near 100, far 9000, bias −0.0005, normalBias 16.
 - Shared geometry: one unit `RoundedBoxGeometry(1, 1, 1, 3, 0.17)` for cubes and the stand, a sphere for feet/hands, a capsule for arms, and flat `ShapeGeometry`/`ExtrudeGeometry` shapes for the mirror. Materials are cached per colour (`MeshStandardMaterial`, roughness 0.58) so blocks share them.
 
 ### 8.2 Scene composition
@@ -1005,7 +1005,7 @@ Enabled when the URL has `?debug` (any value; also skips service-worker registra
 |---|---|
 | `MAX_TOTAL` | 100 |
 | `CELL` | 72 |
-| `WORLD` | 30 × 18 cells (2160 × 1296), margin 26 |
+| `WORLD` | 40 × 24 cells (2880 × 1728), margin 26 |
 | `MIRROR` | centre (1080, 300), 348 × 392, trigger pad 46 |
 | `MIRROR_3D` | standHeight 78, frame 332 × 334 × 30 |
 | `START_POSITION` | (1080, 770) |

@@ -276,10 +276,12 @@ export function createRenderer3D(canvas) {
   sun.target.position.set(WORLD.width / 2, 0, WORLD.height / 2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -1750;
-  sun.shadow.camera.right = 1750;
-  sun.shadow.camera.top = 1750;
-  sun.shadow.camera.bottom = -1750;
+  // Cover the whole mat and standing blocks as the play mat grows.
+  const shadowSpan = Math.ceil(Math.hypot(WORLD.width, WORLD.height) * 0.7);
+  sun.shadow.camera.left = -shadowSpan;
+  sun.shadow.camera.right = shadowSpan;
+  sun.shadow.camera.top = shadowSpan;
+  sun.shadow.camera.bottom = -shadowSpan;
   sun.shadow.camera.near = 100;
   sun.shadow.camera.far = 9000;
   sun.shadow.bias = -0.0005;

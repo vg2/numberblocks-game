@@ -90,7 +90,7 @@ test('a block targets the mirror when it overlaps the padded mirror zone', () =>
   // A tall block centred on a target below-left of the mirror can have its
   // top corner inside the mirror zone. That is a merge drop, not a mirror
   // drop, because its centre is well outside the zone.
-  const tall = block('t', 7, 840, 760);
+  const tall = block('t', 7, MIRROR.x - 240, 760);
   assert.equal(isOverMirror(tall), true);
   assert.equal(isCenterOnMirror(tall), false);
   tall.x = MIRROR.x;
